@@ -12,9 +12,12 @@ Neovim only draws the tree and handles the keys. Reading directories, copying, t
 
 Neovim 0.11 or later, and [futae](https://github.com/yukimemi/futae) 0.7.0 or later on `PATH`.
 
+Optional: a [Nerd Font](https://www.nerdfonts.com/) for the icons, and [nvim-web-devicons](https://github.com/nvim-tree/nvim-web-devicons) for those of files. Without the plugin only directories have one. Without a Nerd Font, set `icons = false`.
+
 With [rvpm](https://github.com/yukimemi/rvpm) (recommended):
 
 ```sh
+rvpm add nvim-tree/nvim-web-devicons # optional
 rvpm add yukimemi/futae.nvim --on-cmd '/^Futae.*$/'
 ```
 
@@ -22,8 +25,12 @@ Or in `config.toml`:
 
 ```toml
 [[plugins]]
+url = "https://github.com/nvim-tree/nvim-web-devicons"
+
+[[plugins]]
 url = "https://github.com/yukimemi/futae.nvim"
 on_cmd = ["/^Futae.*$/"]
+depends = ["nvim-web-devicons"] # optional, as the entry above
 ```
 
 No `setup()` call is required. To change the [defaults](#configure), add `setup` (rvpm 3.48.0 or later), e.g. `setup = { side = "right" }`.
@@ -40,6 +47,7 @@ Or with [lazy.nvim](https://github.com/folke/lazy.nvim):
 ```lua
 {
   "yukimemi/futae.nvim",
+  dependencies = { "nvim-tree/nvim-web-devicons" }, -- optional
   opts = {},
   cmd = { "Futae", "FutaeToggle", "FutaeResume" },
   keys = {

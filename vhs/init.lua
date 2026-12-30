@@ -4,6 +4,9 @@ local api = vim.api
 local repo = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 local project = vim.fn.expand("~/atlas")
 vim.opt.rtp:prepend(repo)
+vim.opt.rtp:append("/opt/nvim-web-devicons")
+-- The tree does without it, so a recording without file icons would go unnoticed.
+assert(pcall(require, "nvim-web-devicons"))
 vim.o.termguicolors = true
 vim.o.swapfile = false
 vim.o.laststatus = 3
