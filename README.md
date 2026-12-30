@@ -4,6 +4,8 @@
 
 A file tree for Neovim, run by [futae](https://github.com/yukimemi/futae).
 
+![futae.nvim: open, rename, copy, trash and undo in the tree](vhs/demo.gif)
+
 Neovim only draws the tree and handles the keys. Reading directories, copying, trashing and undoing happen in a futae process beside it, by the same rules as in futae itself: existing files are never overwritten, copies get their real name only once they are complete, and `u` brings things back.
 
 ## Install
@@ -101,6 +103,8 @@ The tests need [mini.nvim](https://github.com/echasnovski/mini.nvim) in `deps/mi
 ```sh
 FUTAE_BIN=/path/to/futae nvim -u NONE -l scripts/run_tests.lua tests/test_tree.lua
 ```
+
+The GIF above is recorded with `bash vhs/regen.sh`, which needs Docker, or by the **Regenerate demo GIF** workflow. Run on `main`, that opens a pull request with the new one.
 
 ## License
 
