@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="144" viewBox="0 0 400 144" role="img" aria-labelledby="title">
+  <title id="title">futae</title>
+  <defs>
+    <path id="wordmark" d="M184 41h-4c-8 0-12 5-12 13v48M157 66h24
+      M202 64v22c0 10 6 16 14 16s15-6 15-16V64m0 22v16
+      M260 47v43c0 8 4 12 11 12h3M249 66h24
+      M325 63v39m0-20c0 11-7 20-17 20s-17-9-17-20 7-19 17-19 17 8 17 19Z
+      M349 83h33c0-12-6-20-16-20s-17 8-17 19 7 20 17 20c6 0 11-2 14-6"/>
+  </defs>
+  <g transform="translate(8 8) scale(.5)">
+    <rect x="6" y="6" width="244" height="244" rx="52" fill="#1e1e2e" stroke="#45475a" stroke-width="6"/>
+    <rect x="112" y="72" width="104" height="140" rx="18" fill="#cba6f7"/>
+    <rect x="40" y="44" width="104" height="140" rx="18" fill="#89b4fa" stroke="#1e1e2e" stroke-width="10"/>
+    <g fill="#1e1e2e">
+      <rect x="58" y="68" width="68" height="16" rx="8" opacity=".45"/>
+      <rect x="58" y="102" width="68" height="24" rx="8"/>
+      <rect x="58" y="144" width="44" height="16" rx="8" opacity=".45"/>
+      <rect x="162" y="96" width="36" height="16" rx="8" opacity=".45"/>
+      <rect x="162" y="130" width="36" height="16" rx="8" opacity=".45"/>
+      <rect x="162" y="164" width="24" height="16" rx="8" opacity=".45"/>
+    </g>
+  </g>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <use href="#wordmark" stroke="#1e1e2e" stroke-width="17"/>
+    <use href="#wordmark" stroke="#89b4fa" stroke-width="11"/>
+  </g>
+</svg>
