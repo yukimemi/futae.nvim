@@ -26,7 +26,8 @@ end
 function Client:_receive(line)
   local ok, message = pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
   if not ok or type(message) ~= "table" then
-    return self:_fail("unexpected output: " .. line)
+    self:_fail("unexpected output: " .. line)
+    return self:_close()
   end
   if message.event == "finished" then
     local done = self.jobs[message.request]

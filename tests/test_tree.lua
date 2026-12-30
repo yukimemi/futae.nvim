@@ -40,7 +40,9 @@ local T = MiniTest.new_set({
         futae.stop()
       end
       vim.notify = original_notify or vim.notify
-      vim.fn.delete(root or "", "rf")
+      if root then
+        vim.fn.delete(root, "rf")
+      end
     end,
   },
 })
@@ -179,6 +181,8 @@ T["creates, renames and undoes"] = function()
   eq(vim.uv.fs_stat(root .. "/a.txt"), nil)
   press("u")
   wait_for({ "▸ dir", "  a.txt", "  b.txt", "  new.txt" })
+  eq(vim.fs.basename(vim.api.nvim_buf_get_name(buf)), "a.txt")
+  eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "changed" })
   eq(messages, {})
 end
 

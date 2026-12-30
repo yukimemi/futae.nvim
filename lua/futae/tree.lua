@@ -38,6 +38,8 @@ function Tree.new(opts)
     rows = {},
     open = {},
     marks = {},
+    -- What was renamed and can be undone, the latest last.
+    renames = {},
     hidden = false,
     confirm_trash = true,
     asked = 0,
