@@ -1,6 +1,6 @@
 Output demo.gif
 Set Shell "bash"
-Set FontSize 18
+Set FontSize 22
 Set FontFamily "PlemolJP Console NF"
 Set Width 1100
 Set Height 640
@@ -11,7 +11,7 @@ Set Theme "Catppuccin Mocha"
 Hide
 Type "nvim -u /repo/vhs/init.lua -i NONE"
 Enter
-Wait+Screen /Demo: ready/
+Wait+Screen /futae\.nvim/
 Show
 Sleep 1s
 
@@ -19,19 +19,19 @@ Sleep 1s
 Type ":FutaeToggle"
 Sleep 300ms
 Enter
-Wait+Screen /Demo: Tree shown/
+Wait+Screen /:FutaeToggle  the tree/
 Sleep 1s
 Type "gg"
 Sleep 400ms
 Type "j"
 Sleep 400ms
 Type "l"
-Wait+Screen /Demo: Directory open/
+Wait+Screen /l  open a directory/
 Sleep 700ms
 Type "j"
 Sleep 500ms
 Enter
-Wait+Screen /Demo: File open/
+Wait+Screen /Enter  open a file/
 Sleep 1200ms
 
 # Rename it: the buffer follows. Undo brings both back.
@@ -44,10 +44,10 @@ Ctrl+u
 Type "reader.lua"
 Sleep 400ms
 Enter
-Wait+Screen /Demo: Renamed, the buffer follows/
+Wait+Screen /cw  rename, and the buffer follows/
 Sleep 2s
 Type "u"
-Wait+Screen /Demo: Rename undone/
+Wait+Screen /u  undo the rename/
 Sleep 1500ms
 
 # Copy two marked files into another directory.
@@ -62,10 +62,10 @@ Sleep 500ms
 Type "gg"
 Sleep 400ms
 Type "l"
-Wait+Screen /Demo: Destination open/
+Wait+Screen /Space yy  mark and copy/
 Sleep 500ms
 Type "p"
-Wait+Screen /Demo: Copied/
+Wait+Screen /p  paste into the open directory/
 Sleep 1800ms
 
 # Trash and undo.
@@ -74,10 +74,10 @@ Sleep 500ms
 Type "D"
 Sleep 1s
 Type "y"
-Wait+Screen /Demo: Trashed/
+Wait+Screen /D  move to the trash/
 Sleep 1500ms
 Type "u"
-Wait+Screen /Demo: Back from the trash/
+Wait+Screen /u  undo/
 Sleep 2500ms
 Hide
 Type ":qa!"

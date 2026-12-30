@@ -12,7 +12,7 @@ vim.o.ruler = false
 vim.o.number = true
 vim.o.shortmess = "aoOtTIcF"
 vim.cmd.colorscheme("habamax")
-api.nvim_set_hl(0, "StatusLine", { fg = "#181825", bg = "#89b4fa" })
+api.nvim_set_hl(0, "StatusLine", { fg = "#181825", bg = "#89b4fa", bold = true })
 
 for path, lines in pairs({
   ["README.md"] = { "# Atlas", "", "A small example project.", "", "The file tree is one key away." },
@@ -61,55 +61,55 @@ end
 
 local stages = {
   {
-    "Tree shown",
+    ":FutaeToggle  the tree",
     function()
       return rows("README.md") == 1
     end,
   },
   {
-    "Directory open",
+    "l  open a directory",
     function()
       return rows("parser.lua") == 1
     end,
   },
   {
-    "File open",
+    "Enter  open a file",
     function()
       return shown("parser.lua")
     end,
   },
   {
-    "Renamed, the buffer follows",
+    "cw  rename, and the buffer follows",
     function()
       return shown("reader.lua") and rows("reader.lua") == 1 and not exists("src/parser.lua")
     end,
   },
   {
-    "Rename undone",
+    "u  undo the rename",
     function()
       return shown("parser.lua") and rows("parser.lua") == 1 and not exists("src/reader.lua")
     end,
   },
   {
-    "Destination open",
+    "Space yy  mark and copy",
     function()
       return rows("議事録.md") == 1
     end,
   },
   {
-    "Copied",
+    "p  paste into the open directory",
     function()
       return exists("docs/parser.lua") and exists("docs/parser_test.lua") and rows("parser_test.lua") == 2
     end,
   },
   {
-    "Trashed",
+    "D  move to the trash",
     function()
       return not exists("README.md") and rows("README.md") == 0
     end,
   },
   {
-    "Back from the trash",
+    "u  undo",
     function()
       return exists("README.md") and rows("README.md") == 1
     end,
@@ -117,11 +117,12 @@ local stages = {
 }
 
 local stage = 1
-vim.o.statusline = " Demo: ready"
+vim.o.statusline = " futae.nvim"
 local function check()
   local name, done = unpack(stages[stage])
   if done() then
-    vim.o.statusline = " Demo: " .. name
+    vim.o.statusline = " " .. name
+    vim.cmd.echo("''")
     vim.cmd.redrawstatus()
     stage = stage + 1
     if stage > #stages then
