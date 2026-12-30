@@ -25,13 +25,13 @@ jobs:
         with:
           persist-credentials: false
       - name: Record and verify demo
-        run: bash vhs/regen.sh
+        run: bash vhs/regen.sh "$RUNNER_TEMP/demo/demo.gif"
       - uses: actions/upload-artifact@v7.0.2
-        # The GIF of a failed recording shows where it went wrong.
+        # After a failure this is demo.recording.gif, which shows where it went wrong.
         if: always()
         with:
           name: demo-gif
-          path: vhs/demo.gif
+          path: ${{ runner.temp }}/demo/
           if-no-files-found: error
           retention-days: 14
 
