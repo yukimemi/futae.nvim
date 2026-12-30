@@ -1,0 +1,80 @@
+# futae.nvim (二重)
+
+A file tree for Neovim, run by [futae](https://github.com/yukimemi/futae).
+
+Neovim only draws the tree and handles the keys. Reading directories, copying, trashing and undoing happen in a futae process beside it, by the same rules as in futae itself: existing files are never overwritten, copies get their real name only once they are complete, and `u` brings things back.
+
+## Install
+
+Neovim 0.11 or later, and [futae](https://github.com/yukimemi/futae) 0.7.0 or later on `PATH`. With lazy.nvim:
+
+```lua
+{
+  "yukimemi/futae.nvim",
+  opts = {},
+  cmd = { "Futae", "FutaeToggle", "FutaeResume" },
+  keys = {
+    { "<up>", "<cmd>FutaeToggle<cr>", desc = "File tree" },
+    { "<c-up>", "<cmd>FutaeResume<cr>", desc = "File tree as it was left" },
+  },
+}
+```
+
+- `:Futae [dir]` shows the tree of a directory, by default the working directory, and goes to the current file.
+- `:FutaeToggle` does that, or closes the tree.
+- `:FutaeResume` shows the tree as it was left, or closes it.
+
+## Keys
+
+| Key | |
+|---|---|
+| `<CR>` `l` | Open the file or directory |
+| `h` | Close the directory, or the one around the cursor |
+| `<C-x>` `<C-v>` `<C-t>` | Open in a split, a vertical split, a tab |
+| `<BS>` `.` | Go up a directory, make this one the root |
+| `a` `cw` | Create (a trailing `/` makes a directory), rename |
+| `D` | Move to the trash |
+| `yy` `dd` `p` | Copy, cut, paste |
+| `<Space>` `<Esc>` | Mark, clear the marks |
+| `u` `<C-c>` | Undo, cancel the running file operation |
+| `za` `<C-l>` | Show hidden files, read again |
+| `gx` | Open with the default program |
+| `q` `?` | Close, show these keys |
+
+`yy`, `dd` and `D` act on the marked files, on a visual range, or on the file under the cursor. New and pasted files go next to the cursor, or into the directory it is on if that is open.
+
+Open buffers follow a renamed file. Buffers of trashed files are closed unless they have unsaved changes.
+
+## Configure
+
+The defaults:
+
+```lua
+require("futae").setup({
+  bin = "futae", -- executable on PATH, or an absolute path
+  config = nil, -- futae config file to use instead of the default ones
+  side = "left", -- or "right"
+  width = 32,
+  icons = true, -- needs a Nerd Font; file icons come from nvim-web-devicons if installed
+  follow = true, -- move to the current file when changing buffers
+  keys = {}, -- added to the ones above; false removes one
+})
+```
+
+`keys` maps to an action name or to a function that gets the tree: `keys = { o = "open", ["<Space>"] = false }`. The names are the functions in [actions.lua](lua/futae/actions.lua).
+
+Sorting, hidden files and the question before trashing follow futae's own config: `sort`, `show_hidden` and `confirm_trash`.
+
+The highlight groups are `FutaeDirectory`, `FutaeMarked` and `FutaeCut`.
+
+## Development
+
+The tests need [mini.nvim](https://github.com/echasnovski/mini.nvim) in `deps/mini.nvim`. Those of the tree also need futae, and are skipped without it:
+
+```sh
+FUTAE_BIN=/path/to/futae nvim -u NONE -l scripts/run_tests.lua tests/test_tree.lua
+```
+
+## License
+
+MIT.

@@ -1,0 +1,52 @@
+if vim.g.loaded_futae then
+  return
+end
+vim.g.loaded_futae = true
+
+vim.api.nvim_create_user_command("Futae", function(command)
+  local dir = command.args ~= "" and command.args or nil
+  require("futae").open({ dir = dir })
+end, { nargs = "?", complete = "dir", desc = "Show the file tree" })
+
+vim.api.nvim_create_user_command("FutaeToggle", function()
+  require("futae").toggle()
+end, { desc = "Show the file tree of the working directory, or close it" })
+
+vim.api.nvim_create_user_command("FutaeResume", function()
+  require("futae").resume()
+end, { desc = "Show the file tree as it was left, or close it" })
+
+local function highlights()
+  for name, link in pairs({
+    FutaeDirectory = "Directory",
+    FutaeMarked = "Visual",
+    FutaeCut = "Comment",
+  }) do
+    vim.api.nvim_set_hl(0, name, { link = link, default = true })
+  end
+end
+highlights()
+
+local group = vim.api.nvim_create_augroup("Futae", { clear = true })
+local function on(events, callback)
+  vim.api.nvim_create_autocmd(events, {
+    group = group,
+    callback = function()
+      -- Doesn't load the plugin before it is used.
+      if package.loaded.futae then
+        callback(package.loaded.futae)
+      end
+    end,
+  })
+end
+
+vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = highlights })
+on("BufEnter", function(futae)
+  futae._entered()
+end)
+on({ "BufWritePost", "FocusGained" }, function(futae)
+  futae._changed()
+end)
+on("VimLeavePre", function(futae)
+  futae.stop()
+end)

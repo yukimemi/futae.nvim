@@ -1,0 +1,192 @@
+-- Runs against a real futae: $FUTAE_BIN, or the one on PATH if it is new enough.
+local bin = vim.env.FUTAE_BIN or "futae"
+local ok, probe = pcall(function()
+  return vim.system({ bin, "--serve" }, { stdin = '{"id":1,"method":"hello"}\n' }):wait(10000)
+end)
+local available = ok and probe.code == 0 and (probe.stdout or ""):find('"protocol":1', 1, true) ~= nil
+
+local eq = MiniTest.expect.equality
+local root, futae, messages, original_notify
+local T = MiniTest.new_set({
+  hooks = {
+    pre_case = function()
+      if not available then
+        MiniTest.skip("needs futae 0.7.0 or later")
+      end
+      vim.cmd("silent! %bwipeout!")
+      vim.cmd("silent! only!")
+      root = vim.fs.normalize(vim.uv.fs_realpath(vim.fn.tempname():match("^(.*)[/\\]")) .. "/tree-" .. vim.uv.hrtime())
+      vim.fn.mkdir(root .. "/dir/資料", "p")
+      for _, name in ipairs({ "a.txt", "b.txt", "dir/c.txt", "dir/資料/議事録.txt" }) do
+        vim.fn.writefile({ name }, root .. "/" .. name)
+      end
+      messages = {}
+      original_notify = vim.notify
+      vim.notify = function(message)
+        messages[#messages + 1] = message
+      end
+      vim.cmd.runtime("plugin/futae.lua")
+      futae = require("futae")
+      futae.setup({ bin = bin, icons = false })
+    end,
+    post_case = function()
+      if futae then
+        futae.stop()
+      end
+      vim.notify = original_notify or vim.notify
+      vim.fn.delete(root or "", "rf")
+    end,
+  },
+})
+
+local function lines()
+  return vim.api.nvim_buf_get_lines(0, 0, -1, false)
+end
+
+local function wait_for(expected)
+  vim.wait(5000, function()
+    return vim.deep_equal(lines(), expected) and not futae.busy()
+  end, 10)
+  eq(lines(), expected)
+end
+
+local function press(keys)
+  vim.api.nvim_feedkeys(vim.keycode(keys), "mx", false)
+end
+
+local function answer(name, reply)
+  local original = vim.ui[name]
+  vim.ui[name] = function(...)
+    vim.ui[name] = original
+    local args = { ... }
+    args[#args](reply)
+  end
+end
+
+local CLOSED = { "▸ dir", "  a.txt", "  b.txt" }
+
+T["opens, closes and shows where the current file is"] = function()
+  vim.cmd.edit(root .. "/dir/資料/議事録.txt")
+  futae.open({ dir = root })
+  wait_for({ "▾ dir", "  ▾ 資料", "      議事録.txt", "    c.txt", "  a.txt", "  b.txt" })
+  eq(vim.api.nvim_win_get_cursor(0)[1], 3)
+  eq(vim.api.nvim_win_get_width(0), 32)
+  press("h")
+  wait_for({ "▾ dir", "  ▸ 資料", "    c.txt", "  a.txt", "  b.txt" })
+  press("h")
+  wait_for(CLOSED)
+  -- What was open inside is not forgotten, except for what was closed itself.
+  press("l")
+  wait_for({ "▾ dir", "  ▸ 資料", "    c.txt", "  a.txt", "  b.txt" })
+  futae.toggle()
+  eq(#vim.api.nvim_tabpage_list_wins(0), 1)
+  eq(messages, {})
+end
+
+T["opens files beside the tree"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  local tree = vim.api.nvim_get_current_win()
+  press("j<CR>")
+  eq(vim.fs.basename(vim.api.nvim_buf_get_name(0)), "a.txt")
+  assert(vim.api.nvim_get_current_win() ~= tree)
+  vim.api.nvim_set_current_win(tree)
+  press("G<C-v>")
+  eq(vim.fs.basename(vim.api.nvim_buf_get_name(0)), "b.txt")
+  eq(#vim.api.nvim_tabpage_list_wins(0), 3)
+  eq(vim.api.nvim_win_get_width(tree), 32)
+  -- Without any other window there still has to be room for the file.
+  vim.api.nvim_set_current_win(tree)
+  vim.cmd("only!")
+  press("gg<CR>")
+  vim.wait(2000, function()
+    return #lines() > 3
+  end, 10)
+  press("Gk<CR>")
+  eq(vim.fs.basename(vim.api.nvim_buf_get_name(0)), "a.txt")
+  eq(vim.api.nvim_win_get_width(tree), 32)
+end
+
+T["creates, renames and undoes"] = function()
+  vim.cmd.edit(root .. "/a.txt")
+  local buf = vim.api.nvim_get_current_buf()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  answer("input", "new.txt")
+  press("a")
+  wait_for({ "▸ dir", "  a.txt", "  b.txt", "  new.txt" })
+  eq(vim.api.nvim_win_get_cursor(0)[1], 4)
+  press("ggj")
+  answer("input", "z 名前.txt")
+  press("cw")
+  wait_for({ "▸ dir", "  b.txt", "  new.txt", "  z 名前.txt" })
+  -- The open buffer goes along, and can be written as if nothing had happened.
+  vim.wait(2000, function()
+    return vim.fs.basename(vim.api.nvim_buf_get_name(buf)) == "z 名前.txt"
+  end, 10)
+  vim.api.nvim_buf_call(buf, function()
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "changed" })
+    vim.cmd.write()
+  end)
+  eq(vim.fn.readfile(root .. "/z 名前.txt"), { "changed" })
+  eq(vim.uv.fs_stat(root .. "/a.txt"), nil)
+  press("u")
+  wait_for({ "▸ dir", "  a.txt", "  b.txt", "  new.txt" })
+  eq(messages, {})
+end
+
+T["copies, cuts and asks about taken names"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  press("jyyggl")
+  local open = { "▾ dir", "  ▸ 資料", "    c.txt", "  a.txt", "  b.txt" }
+  wait_for(open)
+  press("ggp")
+  local copied = { "▾ dir", "  ▸ 資料", "    a.txt", "    c.txt", "  a.txt", "  b.txt" }
+  wait_for(copied)
+  answer("select", { "keep_both" })
+  press("ggp")
+  local both = { "▾ dir", "  ▸ 資料", "    a (1).txt", "    a.txt", "    c.txt", "  a.txt", "  b.txt" }
+  wait_for(both)
+  -- A range, from the root into the directory.
+  press("6GVjdd")
+  answer("select", { "skip" })
+  press("ggp")
+  wait_for({ "▾ dir", "  ▸ 資料", "    a (1).txt", "    a.txt", "    b.txt", "    c.txt", "  a.txt" })
+  eq(vim.fn.readfile(root .. "/dir/b.txt"), { "b.txt" })
+end
+
+T["trashes only after asking, and brings it back"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  local confirm, asked, reply = vim.fn.confirm, 0, 2
+  vim.fn.confirm = function()
+    asked = asked + 1
+    return reply
+  end
+  press("GD")
+  vim.wait(200)
+  assert(vim.uv.fs_stat(root .. "/b.txt"))
+  reply = 1
+  press("D")
+  wait_for({ "▸ dir", "  a.txt" })
+  vim.fn.confirm = confirm
+  eq(asked, 2)
+  if vim.fn.has("mac") == 0 then
+    press("u")
+    wait_for(CLOSED)
+  end
+end
+
+T["mistakes are reported"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  answer("input", "a/b/c")
+  press("a")
+  vim.wait(2000, function()
+    return #messages > 0
+  end, 10)
+  assert(messages[1]:find("not a valid name", 1, true), vim.inspect(messages))
+end
+
+return T
