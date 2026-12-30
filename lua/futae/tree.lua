@@ -271,9 +271,9 @@ local function icon_of(row)
   return "", nil
 end
 
+-- In every tab page, since the rows and so the root are the same in all of them.
 function Tree:draw_title()
-  local win = self:window()
-  if not win then
+  if not self.buf or not vim.api.nvim_buf_is_valid(self.buf) then
     return
   end
   local title = self.root and vim.fn.fnamemodify(self.root, ":~") or ""
@@ -281,7 +281,10 @@ function Tree:draw_title()
     local total = math.max(self.progress.total, 1)
     title = ("%d%% %s"):format(math.floor(self.progress.done * 100 / total), self.progress.current)
   end
-  vim.wo[win][0].winbar = "%#Title#%<" .. title:gsub("%%", "%%%%")
+  local winbar = "%#Title#%<" .. title:gsub("%%", "%%%%")
+  for _, win in ipairs(vim.fn.win_findbuf(self.buf)) do
+    vim.wo[win][0].winbar = winbar
+  end
 end
 
 function Tree:draw()
@@ -441,11 +444,12 @@ end
 
 local function each_file_buffer(paths, callback)
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    local name = vim.api.nvim_buf_get_name(buf)
-    if vim.bo[buf].buftype == "" and name ~= "" then
+    -- A callback can delete a buffer that comes later.
+    local name = vim.api.nvim_buf_is_valid(buf) and vim.api.nvim_buf_get_name(buf) or ""
+    if name ~= "" and vim.bo[buf].buftype == "" then
       for _, path in ipairs(paths) do
         local inside, rest = below(name, path)
-        if inside then
+        if inside and vim.api.nvim_buf_is_valid(buf) then
           callback(buf, rest)
         end
       end

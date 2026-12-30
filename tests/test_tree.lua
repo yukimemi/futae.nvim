@@ -124,6 +124,18 @@ T["opens the file shown, whatever the working directory of the window"] = functi
   eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), { "a.txt" })
 end
 
+T["every tab page shows the root of the rows"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  local first = vim.api.nvim_get_current_win()
+  vim.cmd.tabnew()
+  futae.open({ dir = root .. "/dir" })
+  wait_for({ "▸ 資料", "  c.txt" })
+  eq(vim.wo[first].winbar, vim.wo.winbar)
+  assert(vim.wo.winbar:find("/dir/?$"), vim.wo.winbar)
+  vim.cmd("silent! tabonly!")
+end
+
 T["a directory that can't be read leaves the tree where it was"] = function()
   futae.open({ dir = root })
   wait_for(CLOSED)
@@ -171,13 +183,14 @@ T["creates, renames and undoes"] = function()
 end
 
 T["renames onto a name that is open but not yet a file"] = function()
-  vim.cmd.edit(vim.fn.fnameescape(root .. "/new.txt"))
-  local taken = vim.api.nvim_get_current_buf()
+  -- The buffer that goes away comes after the one that is renamed.
   vim.cmd.edit(vim.fn.fnameescape(root .. "/a.txt"))
   local buf = vim.api.nvim_get_current_buf()
+  vim.cmd.edit(vim.fn.fnameescape(root .. "/new.txt"))
+  local taken = vim.api.nvim_get_current_buf()
   futae.open({ dir = root })
   wait_for(CLOSED)
-  eq(vim.api.nvim_win_get_cursor(0)[1], 2)
+  press("j")
   answer("input", "new.txt")
   press("cw")
   wait_for({ "▸ dir", "  b.txt", "  new.txt" })
