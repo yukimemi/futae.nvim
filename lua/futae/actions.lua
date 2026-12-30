@@ -80,15 +80,13 @@ function M.rename(tree)
   end
   vim.ui.input({ prompt = "Rename to: ", default = row.name }, function(name)
     if name and name ~= "" and name ~= row.name then
-      tree:operate("rename", { from = row.path, name = name }, function(report)
-        if report.done == 1 then
-          local to = vim.fs.joinpath(vim.fs.dirname(row.path), name)
-          tree:renamed(row.path, to)
-          table.insert(tree.renames, { label = report.label, from = row.path, to = to })
-        end
-      end)
+      tree:operate("rename", { from = row.path, name = name })
     end
   end)
+end
+
+function M.edit_names(tree)
+  require("futae.names").start(tree)
 end
 
 function M.trash(tree)
@@ -149,16 +147,7 @@ function M.clear(tree)
 end
 
 function M.undo(tree)
-  tree:operate("undo", {}, function(report)
-    -- futae undoes the last operation first, so of two with the same label the later one is meant.
-    for ix = #tree.renames, 1, -1 do
-      local rename = tree.renames[ix]
-      if report.done > 0 and report.label == "undo: " .. rename.label then
-        table.remove(tree.renames, ix)
-        return tree:renamed(rename.to, rename.from)
-      end
-    end
-  end)
+  tree:operate("undo", {})
 end
 
 function M.cancel(tree)
