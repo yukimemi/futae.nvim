@@ -218,6 +218,8 @@ T["a rename keeps a buffer that was changed as it was left"] = function()
   vim.cmd.edit(vim.fn.fnameescape(root .. "/new.txt"))
   local taken = vim.api.nvim_get_current_buf()
   local shown = vim.api.nvim_get_current_win()
+  -- Would take it away as soon as it is left, before its changes could be seen.
+  vim.bo[taken].bufhidden = "wipe"
   futae.open({ dir = root })
   wait_for(CLOSED)
   -- Set after the tree took the focus, so it only runs when the rename takes the window.
@@ -238,7 +240,30 @@ T["a rename keeps a buffer that was changed as it was left"] = function()
   eq(#messages, 1)
   eq(vim.api.nvim_buf_get_lines(taken, 0, -1, false), { "unsaved" })
   eq(vim.api.nvim_win_get_buf(shown), taken)
+  eq(vim.bo[taken].bufhidden, "wipe")
   eq(vim.fs.normalize(vim.api.nvim_buf_get_name(buf)), root .. "/a.txt")
+end
+
+T["renames onto a name that is open in other case"] = function()
+  if not vim.o.fileignorecase then
+    MiniTest.skip("names differing in case are different files here")
+  end
+  vim.cmd.edit(vim.fn.fnameescape(root .. "/a.txt"))
+  local buf = vim.api.nvim_get_current_buf()
+  vim.cmd.edit(vim.fn.fnameescape(root .. "/NEW.TXT"))
+  local taken = vim.api.nvim_get_current_buf()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  press("ggj")
+  answer("input", "new.txt")
+  press("cw")
+  wait_for({ "▸ dir", "  b.txt", "  new.txt" })
+  vim.wait(2000, function()
+    return vim.fs.basename(vim.api.nvim_buf_get_name(buf)) == "new.txt"
+  end, 10)
+  eq(vim.fs.normalize(vim.api.nvim_buf_get_name(buf)), root .. "/new.txt")
+  eq(vim.api.nvim_buf_is_valid(taken), false)
+  eq(messages, {})
 end
 
 T["renames to a name that looks like a variable"] = function()

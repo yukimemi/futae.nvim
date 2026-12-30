@@ -476,9 +476,13 @@ function Tree:renamed(from, to)
   each_file_buffer({ from }, function(buf, rest)
     local old = vim.api.nvim_buf_get_name(buf)
     local new = normalize(to) .. rest
+    -- Neovim matches buffer names ignoring case where 'fileignorecase' is set, as on Windows.
+    local function key(name)
+      return vim.o.fileignorecase and vim.fn.tolower(name) or name
+    end
     -- A buffer can already have the new name, as one opened before the file was there.
     local taken = vim.iter(vim.api.nvim_list_bufs()):find(function(other)
-      return other ~= buf and normalize(vim.api.nvim_buf_get_name(other)) == new
+      return other ~= buf and key(normalize(vim.api.nvim_buf_get_name(other))) == key(new)
     end)
     if taken then
       local function keep()
@@ -491,15 +495,19 @@ function Tree:renamed(from, to)
         return keep()
       end
       local wins = vim.fn.win_findbuf(taken)
+      -- Leaving it runs BufLeave, which can still change it; 'bufhidden' must not take it away
+      -- before that is seen.
+      local bufhidden = vim.bo[taken].bufhidden
+      vim.bo[taken].bufhidden = "hide"
       for _, win in ipairs(wins) do
         pcall(vim.api.nvim_win_set_buf, win, buf)
       end
-      -- Leaving it runs BufLeave, which can still change it.
       if vim.api.nvim_buf_is_valid(taken) then
         if vim.bo[taken].modified then
           for _, win in ipairs(wins) do
             pcall(vim.api.nvim_win_set_buf, win, taken)
           end
+          vim.bo[taken].bufhidden = bufhidden
           return keep()
         end
         vim.api.nvim_buf_delete(taken, { force = true })
