@@ -20,6 +20,11 @@ RUN curl -fsSL --retry 5 -o /tmp/plemoljp.zip \
     && fc-cache -f && rm /tmp/plemoljp.zip \
     && fc-match -f '%{family}\n' 'PlemolJP Console NF' | grep -F 'PlemolJP Console NF'
 
+ARG DEVICONS_REV=1058ecdb7f3b6395dd464b02581ee0e4b1ff44d9
+RUN mkdir /opt/nvim-web-devicons \
+    && curl -fsSL --retry 5 "https://github.com/nvim-tree/nvim-web-devicons/archive/${DEVICONS_REV}.tar.gz" \
+        | tar -xz -C /opt/nvim-web-devicons --strip-components=1
+
 ARG FUTAE_VERSION=v0.7.0
 RUN curl -fsSL --retry 5 "https://github.com/yukimemi/futae/releases/download/${FUTAE_VERSION}/futae-x86_64-unknown-linux-gnu.tar.gz" \
         | tar -xz -C /usr/local/bin futae \
