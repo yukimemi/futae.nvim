@@ -19,6 +19,7 @@ local T = MiniTest.new_set({
       vim.cmd("silent! only!")
       -- The window left can be the tree's.
       vim.wo.winfixbuf = false
+      vim.wo.winfixwidth = false
       -- Clears what a case set with :lcd.
       vim.cmd.cd(vim.fn.fnameescape(vim.fn.getcwd(-1, -1)))
       root = vim.fs.normalize(vim.uv.fs_realpath(vim.fn.tempname():match("^(.*)[/\\]")) .. "/tree-" .. vim.uv.hrtime())
@@ -89,6 +90,24 @@ T["opens, closes and shows where the current file is"] = function()
   futae.toggle()
   eq(#vim.api.nvim_tabpage_list_wins(0), 1)
   eq(messages, {})
+end
+
+T["shows icons"] = function()
+  futae.setup({ bin = bin, icons = true })
+  futae.open({ dir = root })
+  -- No icons for files, as nvim-web-devicons is not there.
+  wait_for({ "▸ \u{f07b} dir", "  a.txt", "  b.txt" })
+  press("l")
+  wait_for({ "▾ \u{f07c} dir", "  ▸ \u{f07b} 資料", "    c.txt", "  a.txt", "  b.txt" })
+end
+
+T["leaves an ordinary window when it is the last one"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  vim.cmd("only!")
+  press("q")
+  eq(vim.bo.filetype, "")
+  eq({ vim.wo.winfixbuf, vim.wo.winfixwidth }, { false, false })
 end
 
 T["opens files beside the tree"] = function()
