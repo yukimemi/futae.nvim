@@ -439,8 +439,13 @@ function Tree:edit(path, command)
   end
 end
 
+-- File names can hold a literal $NAME, which must not become the value of the variable.
+local function normalize(path)
+  return vim.fs.normalize(path, { expand_env = false })
+end
+
 local function below(path, dir)
-  path, dir = vim.fs.normalize(path), vim.fs.normalize(dir)
+  path, dir = normalize(path), normalize(dir)
   return path == dir or vim.startswith(path, dir .. "/"), path:sub(#dir + 1)
 end
 
@@ -470,22 +475,35 @@ function Tree:renamed(from, to)
   end
   each_file_buffer({ from }, function(buf, rest)
     local old = vim.api.nvim_buf_get_name(buf)
-    local new = vim.fs.normalize(to) .. rest
+    local new = normalize(to) .. rest
     -- A buffer can already have the new name, as one opened before the file was there.
     local taken = vim.iter(vim.api.nvim_list_bufs()):find(function(other)
-      return other ~= buf and vim.fs.normalize(vim.api.nvim_buf_get_name(other)) == new
+      return other ~= buf and normalize(vim.api.nvim_buf_get_name(other)) == new
     end)
     if taken then
-      if vim.bo[taken].modified then
-        return self:notify(
+      local function keep()
+        self:notify(
           ("%s is open with unsaved changes, so the buffer of %s keeps its old name"):format(new, old),
           vim.log.levels.WARN
         )
       end
-      for _, win in ipairs(vim.fn.win_findbuf(taken)) do
+      if vim.bo[taken].modified then
+        return keep()
+      end
+      local wins = vim.fn.win_findbuf(taken)
+      for _, win in ipairs(wins) do
         pcall(vim.api.nvim_win_set_buf, win, buf)
       end
-      vim.api.nvim_buf_delete(taken, { force = true })
+      -- Leaving it runs BufLeave, which can still change it.
+      if vim.api.nvim_buf_is_valid(taken) then
+        if vim.bo[taken].modified then
+          for _, win in ipairs(wins) do
+            pcall(vim.api.nvim_win_set_buf, win, taken)
+          end
+          return keep()
+        end
+        vim.api.nvim_buf_delete(taken, { force = true })
+      end
     end
     vim.api.nvim_buf_set_name(buf, new)
     -- Neovim leaves an empty buffer with the old name behind.

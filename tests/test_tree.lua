@@ -212,6 +212,53 @@ T["renames onto a name that is open but not yet a file"] = function()
   eq(messages, {})
 end
 
+T["a rename keeps a buffer that was changed as it was left"] = function()
+  vim.cmd.edit(vim.fn.fnameescape(root .. "/a.txt"))
+  local buf = vim.api.nvim_get_current_buf()
+  vim.cmd.edit(vim.fn.fnameescape(root .. "/new.txt"))
+  local taken = vim.api.nvim_get_current_buf()
+  local shown = vim.api.nvim_get_current_win()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  -- Set after the tree took the focus, so it only runs when the rename takes the window.
+  vim.api.nvim_create_autocmd("BufLeave", {
+    buffer = taken,
+    once = true,
+    callback = function()
+      vim.api.nvim_buf_set_lines(taken, 0, -1, false, { "unsaved" })
+    end,
+  })
+  press("j")
+  answer("input", "new.txt")
+  press("cw")
+  wait_for({ "▸ dir", "  b.txt", "  new.txt" })
+  vim.wait(2000, function()
+    return #messages > 0
+  end, 10)
+  eq(#messages, 1)
+  eq(vim.api.nvim_buf_get_lines(taken, 0, -1, false), { "unsaved" })
+  eq(vim.api.nvim_win_get_buf(shown), taken)
+  eq(vim.fs.normalize(vim.api.nvim_buf_get_name(buf)), root .. "/a.txt")
+end
+
+T["renames to a name that looks like a variable"] = function()
+  vim.env.FUTAE_TEST_VAR = "elsewhere"
+  vim.cmd.edit(vim.fn.fnameescape(root .. "/a.txt"))
+  local buf = vim.api.nvim_get_current_buf()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  press("ggj")
+  answer("input", "$FUTAE_TEST_VAR")
+  press("cw")
+  wait_for({ "▸ dir", "  $FUTAE_TEST_VAR", "  b.txt" })
+  vim.wait(2000, function()
+    return vim.fs.basename(vim.api.nvim_buf_get_name(buf)) ~= "a.txt"
+  end, 10)
+  vim.env.FUTAE_TEST_VAR = nil
+  eq((vim.api.nvim_buf_get_name(buf):gsub("\\", "/")), root .. "/$FUTAE_TEST_VAR")
+  eq(messages, {})
+end
+
 T["copies, cuts and asks about taken names"] = function()
   futae.open({ dir = root })
   wait_for(CLOSED)
