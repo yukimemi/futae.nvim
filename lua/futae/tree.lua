@@ -1,0 +1,579 @@
+-- The tree in its window. One per Neovim, shown in any number of tab pages.
+local actions = require("futae.actions")
+
+local Tree = {}
+Tree.__index = Tree
+
+local ns = vim.api.nvim_create_namespace("futae")
+
+local HELP = {
+  open = "Open the file, or open and close the directory",
+  enter = "Open; from an open directory go into it",
+  close_dir = "Close the directory, or the one around the cursor",
+  split = "Open in a split",
+  vsplit = "Open in a vertical split",
+  tab = "Open in a tab",
+  root_up = "Show the directory above",
+  root_here = "Make this directory the root",
+  create = "Create a file, or a directory with a trailing /",
+  rename = "Rename",
+  trash = "Move to the trash",
+  copy = "Copy, to be pasted with p",
+  cut = "Cut, to be pasted with p",
+  paste = "Paste next to the cursor, or into an open directory",
+  mark = "Mark",
+  clear = "Clear the marks",
+  undo = "Undo the last file operation",
+  cancel = "Cancel the running file operation",
+  toggle_hidden = "Show or hide hidden files",
+  refresh = "Read the directories again",
+  system_open = "Open with the default program",
+  close = "Close the tree",
+  help = "Show this list",
+}
+
+function Tree.new(opts)
+  return setmetatable({
+    opts = opts,
+    rows = {},
+    open = {},
+    marks = {},
+    -- What was renamed and can be undone, the latest last.
+    renames = {},
+    hidden = false,
+    confirm_trash = true,
+    asked = 0,
+  }, Tree)
+end
+
+function Tree:notify(message, level)
+  vim.notify("futae: " .. message, level or vim.log.levels.ERROR)
+end
+
+function Tree:request(method, params, callback, done)
+  local client = self.client
+  if not client or client.dead then
+    local err
+    client, err = require("futae.client").start(self.opts, {
+      finished = function(report)
+        self.progress = nil
+        for _, message in ipairs(report.errors) do
+          self:notify(message)
+        end
+        self:refresh(report.focus)
+      end,
+      progress = function(progress)
+        self.progress = progress
+        self:draw_title()
+      end,
+      exit = function(message)
+        self:notify(message)
+      end,
+    }, function(hello)
+      if not self.greeted then
+        self.greeted = true
+        self.hidden = hello.hidden
+        self.confirm_trash = hello.confirm_trash
+        if hello.hidden then
+          self:refresh()
+        end
+      end
+    end)
+    if not client then
+      return self:notify(err)
+    end
+    self.client = client
+  end
+  client:request(method, params, callback, done)
+end
+
+-- Runs a file operation. `done` is called when it has finished, with how it went.
+function Tree:operate(method, params, done)
+  self:request(method, params, function(err, result)
+    if err then
+      self:notify(err)
+    elseif not result.queued and method == "undo" then
+      self:notify("nothing to undo", vim.log.levels.INFO)
+    end
+  end, done or function() end)
+end
+
+function Tree:transfer(mode, paths, dest, conflict)
+  local params = { mode = mode, sources = paths, dest = dest, conflict = conflict }
+  self:request("transfer", params, function(err, result)
+    if err then
+      return self:notify(err)
+    end
+    if result.taken then
+      local what = #result.taken == 1 and (result.taken[1] .. " already exists")
+        or (#result.taken .. " names are already taken")
+      local answers = {
+        { "skip", "Skip" },
+        { "replace", "Replace; the old one goes to the trash" },
+        { "keep_both", "Keep both" },
+      }
+      vim.ui.select(answers, {
+        prompt = what,
+        format_item = function(answer)
+          return answer[2]
+        end,
+      }, function(answer)
+        if answer then
+          self:transfer(mode, paths, dest, answer[1])
+        end
+      end)
+    end
+  end, function(report)
+    -- What was moved is no longer where the register says.
+    if mode == "move" and report.done > 0 and self.register and self.register.paths == paths then
+      self.register = nil
+      self:draw()
+    end
+  end)
+end
+
+-- The window in the current tab page.
+function Tree:window()
+  if self.buf and vim.api.nvim_buf_is_valid(self.buf) then
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      if vim.api.nvim_win_get_buf(win) == self.buf then
+        return win
+      end
+    end
+  end
+end
+
+function Tree:_create_buffer()
+  local buf = vim.api.nvim_create_buf(false, true)
+  self.buf = buf
+  vim.bo[buf].bufhidden = "hide"
+  vim.bo[buf].modifiable = false
+  vim.bo[buf].filetype = "futae"
+  for lhs, name in pairs(self.opts.keys) do
+    if name then
+      local action = type(name) == "function" and name or actions[name]
+      local modes = (name == "trash" or name == "copy" or name == "cut") and { "n", "x" } or "n"
+      vim.keymap.set(modes, lhs, function()
+        action(self)
+      end, { buffer = buf, nowait = true, silent = true, desc = "futae: " .. (HELP[name] or "custom") })
+    end
+  end
+end
+
+function Tree:show(root, reveal)
+  if not self.buf or not vim.api.nvim_buf_is_valid(self.buf) then
+    self:_create_buffer()
+  end
+  local win = self:window()
+  if not win then
+    win = vim.api.nvim_open_win(self.buf, true, {
+      split = self.opts.side,
+      win = -1,
+      width = self.opts.width,
+    })
+    for name, value in pairs({
+      winfixwidth = true,
+      winfixbuf = true,
+      number = false,
+      relativenumber = false,
+      signcolumn = "no",
+      foldcolumn = "0",
+      statuscolumn = "",
+      cursorline = true,
+      wrap = false,
+      list = false,
+      spell = false,
+    }) do
+      vim.wo[win][0][name] = value
+    end
+  else
+    vim.api.nvim_set_current_win(win)
+  end
+  self:draw_title()
+  self:refresh(reveal, root or self.root or vim.fn.getcwd())
+end
+
+function Tree:close()
+  local win = self:window()
+  if not win then
+    return
+  end
+  if #vim.api.nvim_tabpage_list_wins(0) == 1 then
+    -- The last window can't be closed, so it shows something else.
+    vim.wo[win][0].winfixbuf = false
+    vim.cmd.enew()
+  else
+    vim.api.nvim_win_close(win, false)
+  end
+end
+
+function Tree:set_root(root, reveal)
+  self:refresh(reveal, root)
+end
+
+function Tree:set_open(row, open)
+  self.open[row.path] = open or nil
+  self:refresh()
+end
+
+-- Reads the directories again, of `root` if given. The cursor stays on its file, or goes to
+-- `reveal`. `self.root` changes only with the rows that go with it, so that nothing acts on rows
+-- of one directory as if they were in another.
+function Tree:refresh(reveal, root)
+  if not (root or self.wanted_root or self.root) or not self.buf then
+    return
+  end
+  self.asked = self.asked + 1
+  local asked = self.asked
+  -- An answer that is overtaken by the next one must not take its destination with it.
+  self.reveal = reveal or self.reveal
+  self.wanted_root = root or self.wanted_root
+  self:request("tree", {
+    root = self.wanted_root or self.root,
+    open = vim.tbl_keys(self.open),
+    reveal = self.reveal,
+    hidden = self.hidden,
+  }, function(err, result)
+    if asked ~= self.asked then
+      return
+    end
+    self.reveal = nil
+    self.wanted_root = nil
+    if err then
+      return self:notify(err)
+    end
+    local row = self:current()
+    self.root = result.root
+    self.rows = result.rows
+    local line = result.cursor and result.cursor + 1
+    for ix, new in ipairs(self.rows) do
+      if new.open then
+        self.open[new.path] = true
+      end
+      if not line and row and new.path == row.path then
+        line = ix
+      end
+    end
+    self:draw()
+    if line then
+      self:goto_line(line)
+    end
+  end)
+end
+
+local function icon_of(row)
+  if row.dir then
+    return row.open and " " or " ", "Directory"
+  end
+  local ok, devicons = pcall(require, "nvim-web-devicons")
+  if ok then
+    local icon, group = devicons.get_icon(row.name, nil, { default = true })
+    return icon .. " ", group
+  end
+  return "", nil
+end
+
+-- In every tab page, since the rows and so the root are the same in all of them.
+function Tree:draw_title()
+  if not self.buf or not vim.api.nvim_buf_is_valid(self.buf) then
+    return
+  end
+  local title = self.root and vim.fn.fnamemodify(self.root, ":~") or ""
+  if self.progress then
+    local total = math.max(self.progress.total, 1)
+    title = ("%d%% %s"):format(math.floor(self.progress.done * 100 / total), self.progress.current)
+  end
+  local winbar = "%#Title#%<" .. title:gsub("%%", "%%%%")
+  for _, win in ipairs(vim.fn.win_findbuf(self.buf)) do
+    vim.wo[win][0].winbar = winbar
+  end
+end
+
+function Tree:draw()
+  local buf = self.buf
+  if not buf or not vim.api.nvim_buf_is_valid(buf) then
+    return
+  end
+  local cut = {}
+  if self.register and self.register.mode == "move" then
+    for _, path in ipairs(self.register.paths) do
+      cut[path] = true
+    end
+  end
+  local text, marks = {}, {}
+  for ix, row in ipairs(self.rows) do
+    local arrow = row.dir and (row.open and "▾ " or "▸ ") or "  "
+    local before = ("  "):rep(row.depth) .. arrow
+    local icon, group = "", nil
+    if self.opts.icons then
+      icon, group = icon_of(row)
+    end
+    -- A name can contain a line break outside of Windows.
+    local name = row.name:gsub("\n", "?")
+    text[ix] = before .. icon .. name
+    local line, from = ix - 1, #before + #icon
+    if group then
+      marks[#marks + 1] = { line, #before, { end_col = from, hl_group = group } }
+    end
+    local highlight = cut[row.path] and "FutaeCut" or row.dir and "FutaeDirectory" or nil
+    if highlight then
+      marks[#marks + 1] = { line, from, { end_col = #text[ix], hl_group = highlight } }
+    end
+    if self.marks[row.path] then
+      marks[#marks + 1] = { line, 0, { line_hl_group = "FutaeMarked" } }
+    end
+    if row.error then
+      marks[#marks + 1] = { line, 0, { virt_text = { { row.error, "DiagnosticError" } } } }
+    end
+  end
+  vim.bo[buf].modifiable = true
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, text)
+  vim.bo[buf].modifiable = false
+  vim.bo[buf].modified = false
+  vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  for _, mark in ipairs(marks) do
+    vim.api.nvim_buf_set_extmark(buf, ns, mark[1], mark[2], mark[3])
+  end
+  self:draw_title()
+end
+
+-- The row under the cursor and its line.
+function Tree:current()
+  local win = self:window()
+  if win then
+    local line = vim.api.nvim_win_get_cursor(win)[1]
+    return self.rows[line], line
+  end
+end
+
+function Tree:goto_line(line)
+  local win = self:window()
+  if win and #self.rows > 0 then
+    vim.api.nvim_win_set_cursor(win, { math.min(math.max(line, 1), #self.rows), 0 })
+  end
+end
+
+function Tree:move(lines)
+  local _, line = self:current()
+  if line then
+    self:goto_line(line + lines)
+  end
+end
+
+-- The line of the directory the one at `line` is in.
+function Tree:parent(line)
+  local depth = self.rows[line].depth
+  for ix = line - 1, 1, -1 do
+    if self.rows[ix].depth < depth then
+      return ix
+    end
+  end
+end
+
+function Tree:clear_marks()
+  self.marks = {}
+end
+
+-- What an operation acts on: the visual range, the marked files, or the one under the cursor.
+function Tree:targets()
+  local paths = {}
+  if vim.fn.mode():find("^[vV\22]") then
+    local from, to = vim.fn.line("v"), vim.fn.line(".")
+    for ix = math.min(from, to), math.max(from, to) do
+      paths[#paths + 1] = self.rows[ix] and self.rows[ix].path
+    end
+    vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "nx", false)
+  else
+    for _, row in ipairs(self.rows) do
+      if self.marks[row.path] then
+        paths[#paths + 1] = row.path
+      end
+    end
+    if #paths == 0 then
+      local row = self:current()
+      paths[1] = row and row.path
+    end
+  end
+  -- What is below another one goes with it.
+  return vim.tbl_filter(function(path)
+    for _, other in ipairs(paths) do
+      if other ~= path and vim.startswith(path, other .. path:sub(#other + 1, #other + 1)) then
+        local separator = path:sub(#other + 1, #other + 1)
+        if separator == "/" or separator == "\\" then
+          return false
+        end
+      end
+    end
+    return true
+  end, paths)
+end
+
+-- Opens a file in the window used last, but never in the tree or one like a terminal.
+function Tree:edit(path, command)
+  -- Absolute, since the window it opens in can have another working directory.
+  local name = vim.fn.fnameescape(path)
+  if command == "tabedit" then
+    return vim.cmd.tabedit(name)
+  end
+  local function usable(win)
+    return win ~= 0
+      and vim.api.nvim_win_is_valid(win)
+      and vim.api.nvim_win_get_config(win).relative == ""
+      and vim.bo[vim.api.nvim_win_get_buf(win)].buftype == ""
+      and not vim.wo[win].winfixbuf
+  end
+  local target = vim.fn.win_getid(vim.fn.winnr("#"))
+  if not usable(target) then
+    target = vim.iter(vim.api.nvim_tabpage_list_wins(0)):find(usable)
+  end
+  if target then
+    vim.api.nvim_set_current_win(target)
+    vim.cmd({ cmd = command, args = { name } })
+  else
+    local side = self.opts.side == "left" and "right" or "left"
+    local buf = vim.api.nvim_create_buf(true, false)
+    local tree_win = self:window()
+    vim.api.nvim_open_win(buf, true, { split = side, win = tree_win })
+    vim.cmd({ cmd = "edit", args = { name } })
+    vim.api.nvim_win_set_width(tree_win, self.opts.width)
+  end
+end
+
+-- File names can hold a literal $NAME, which must not become the value of the variable.
+local function normalize(path)
+  return vim.fs.normalize(path, { expand_env = false })
+end
+
+local function below(path, dir)
+  path, dir = normalize(path), normalize(dir)
+  return path == dir or vim.startswith(path, dir .. "/"), path:sub(#dir + 1)
+end
+
+local function each_file_buffer(paths, callback)
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    -- A callback can delete a buffer that comes later.
+    local name = vim.api.nvim_buf_is_valid(buf) and vim.api.nvim_buf_get_name(buf) or ""
+    if name ~= "" and vim.bo[buf].buftype == "" then
+      for _, path in ipairs(paths) do
+        local inside, rest = below(name, path)
+        if inside and vim.api.nvim_buf_is_valid(buf) then
+          callback(buf, rest)
+        end
+      end
+    end
+  end
+end
+
+-- Lets open buffers and directories follow a file or directory to its new name.
+function Tree:renamed(from, to)
+  for path in pairs(self.open) do
+    local inside, rest = below(path, from)
+    if inside then
+      self.open[path] = nil
+      self.open[to .. rest] = true
+    end
+  end
+  each_file_buffer({ from }, function(buf, rest)
+    local old = vim.api.nvim_buf_get_name(buf)
+    local new = normalize(to) .. rest
+    -- Neovim matches buffer names ignoring case where 'fileignorecase' is set, as on Windows.
+    local function key(name)
+      return vim.o.fileignorecase and vim.fn.tolower(name) or name
+    end
+    -- A buffer can already have the new name, as one opened before the file was there.
+    local taken = vim.iter(vim.api.nvim_list_bufs()):find(function(other)
+      return other ~= buf and key(normalize(vim.api.nvim_buf_get_name(other))) == key(new)
+    end)
+    if taken then
+      local function keep()
+        self:notify(
+          ("%s is open with unsaved changes, so the buffer of %s keeps its old name"):format(new, old),
+          vim.log.levels.WARN
+        )
+      end
+      if vim.bo[taken].modified then
+        return keep()
+      end
+      local wins = vim.fn.win_findbuf(taken)
+      -- Leaving it runs BufLeave, which can still change it; 'bufhidden' must not take it away
+      -- before that is seen.
+      local bufhidden = vim.bo[taken].bufhidden
+      vim.bo[taken].bufhidden = "hide"
+      for _, win in ipairs(wins) do
+        pcall(vim.api.nvim_win_set_buf, win, buf)
+      end
+      if vim.api.nvim_buf_is_valid(taken) then
+        if vim.bo[taken].modified then
+          for _, win in ipairs(wins) do
+            pcall(vim.api.nvim_win_set_buf, win, taken)
+          end
+          vim.bo[taken].bufhidden = bufhidden
+          return keep()
+        end
+        vim.api.nvim_buf_delete(taken, { force = true })
+      end
+    end
+    vim.api.nvim_buf_set_name(buf, new)
+    -- Neovim leaves an empty buffer with the old name behind.
+    local left = vim.fn.bufnr("^" .. vim.fn.escape(old, "\\^$*.[]~") .. "$")
+    if left > 0 and left ~= buf then
+      pcall(vim.api.nvim_buf_delete, left, {})
+    end
+    -- Without this, writing it would complain that the file already exists. Unsaved changes are
+    -- kept, so there `:w!` is needed.
+    if vim.api.nvim_buf_is_loaded(buf) and not vim.bo[buf].modified then
+      vim.api.nvim_buf_call(buf, function()
+        vim.cmd("silent! edit")
+      end)
+    end
+  end)
+end
+
+-- Closes the buffers of files that are gone, unless they have unsaved changes.
+function Tree:forget_buffers(paths)
+  each_file_buffer(paths, function(buf)
+    local name = vim.api.nvim_buf_get_name(buf)
+    if not vim.bo[buf].modified and not vim.uv.fs_stat(name) then
+      -- Keeps the window, which the buffer would take with it.
+      for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+        vim.api.nvim_win_call(win, function()
+          vim.cmd("silent! bprevious")
+          if vim.api.nvim_win_get_buf(win) == buf then
+            vim.cmd.enew()
+          end
+        end)
+      end
+      pcall(vim.api.nvim_buf_delete, buf, {})
+    end
+  end)
+end
+
+function Tree:help()
+  local keys = {}
+  for lhs, name in pairs(self.opts.keys) do
+    if name then
+      keys[#keys + 1] = ("  %-8s %s"):format(lhs, HELP[name] or "custom")
+    end
+  end
+  table.sort(keys)
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, keys)
+  vim.bo[buf].modifiable = false
+  vim.bo[buf].bufhidden = "wipe"
+  local width = 70
+  vim.api.nvim_open_win(buf, true, {
+    relative = "editor",
+    width = math.min(width, vim.o.columns - 4),
+    height = math.min(#keys, vim.o.lines - 6),
+    row = 2,
+    col = math.max(math.floor((vim.o.columns - width) / 2), 0),
+    style = "minimal",
+    border = "rounded",
+    title = " futae ",
+  })
+  for _, lhs in ipairs({ "q", "<Esc>", "?" }) do
+    vim.keymap.set("n", lhs, "<cmd>close<cr>", { buffer = buf, nowait = true })
+  end
+end
+
+return Tree
