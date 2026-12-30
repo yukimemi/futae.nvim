@@ -263,7 +263,7 @@ end
 
 local function icon_of(row)
   if row.dir then
-    return row.open and " " or " ", "Directory"
+    return row.open and "\u{f07c} " or "\u{f07b} ", "Directory"
   end
   local ok, devicons = pcall(require, "nvim-web-devicons")
   if ok then

@@ -91,6 +91,15 @@ T["opens, closes and shows where the current file is"] = function()
   eq(messages, {})
 end
 
+T["shows icons"] = function()
+  futae.setup({ bin = bin, icons = true })
+  futae.open({ dir = root })
+  -- No icons for files, as nvim-web-devicons is not there.
+  wait_for({ "▸ \u{f07b} dir", "  a.txt", "  b.txt" })
+  press("l")
+  wait_for({ "▾ \u{f07c} dir", "  ▸ \u{f07b} 資料", "    c.txt", "  a.txt", "  b.txt" })
+end
+
 T["opens files beside the tree"] = function()
   futae.open({ dir = root })
   wait_for(CLOSED)
