@@ -69,7 +69,7 @@ The highlight groups are `FutaeDirectory`, `FutaeMarked` and `FutaeCut`.
 
 ## Development
 
-The tests need [mini.nvim](https://github.com/echasnovski/mini.nvim) in `deps/mini.nvim`. Those of the tree also need futae, and are skipped without it:
+The tests need [mini.nvim](https://github.com/echasnovski/mini.nvim) in `deps/mini.nvim`. Those of the tree also need futae 0.7.0 or later. Without one on `PATH` they are skipped; one named by `FUTAE_BIN` has to work, or they fail:
 
 ```sh
 FUTAE_BIN=/path/to/futae nvim -u NONE -l scripts/run_tests.lua tests/test_tree.lua

@@ -62,6 +62,11 @@ function Client:request(method, params, callback, done)
   if self.dead then
     return
   end
+  -- Nothing goes to a futae that has not said it speaks this protocol.
+  if not self.ready and method ~= "hello" then
+    self.waiting[#self.waiting + 1] = { method, params, callback, done }
+    return
+  end
   self.id = self.id + 1
   local id = self.id
   self.replies[id] = function(err, result)
@@ -79,12 +84,16 @@ function Client:busy()
 end
 
 -- Ends the input, which makes futae cancel what is running and clean up after it.
-function Client:stop()
-  if self.dead then
-    return
+function Client:_close()
+  if not self.closed and not self.process:is_closing() then
+    self.closed = true
+    self.process:write(nil)
   end
+end
+
+function Client:stop()
   self.stopping = true
-  self.process:write(nil)
+  self:_close()
   self.process:wait(2000)
 end
 
@@ -95,6 +104,7 @@ function M.start(opts, on, ready)
     id = 0,
     replies = {},
     jobs = {},
+    waiting = {},
     on_finished = on.finished,
     on_progress = on.progress,
     on_exit = on.exit,
@@ -132,9 +142,15 @@ function M.start(opts, on, ready)
   self:request("hello", {}, function(err, hello)
     if err or hello.protocol ~= PROTOCOL then
       self:_fail(err or "this version of futae doesn't go with this version of futae.nvim")
-      return self:stop()
+      return self:_close()
     end
+    self.ready = true
     ready(hello)
+    local waiting = self.waiting
+    self.waiting = {}
+    for _, request in ipairs(waiting) do
+      self:request(unpack(request, 1, 4))
+    end
   end)
   return self
 end

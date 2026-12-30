@@ -187,9 +187,8 @@ function Tree:show(root, reveal)
   else
     vim.api.nvim_set_current_win(win)
   end
-  self.root = root or self.root or vim.fn.getcwd()
   self:draw_title()
-  self:refresh(reveal)
+  self:refresh(reveal, root or self.root or vim.fn.getcwd())
 end
 
 function Tree:close()
@@ -207,8 +206,7 @@ function Tree:close()
 end
 
 function Tree:set_root(root, reveal)
-  self.root = root
-  self:refresh(reveal)
+  self:refresh(reveal, root)
 end
 
 function Tree:set_open(row, open)
@@ -216,17 +214,20 @@ function Tree:set_open(row, open)
   self:refresh()
 end
 
--- Reads the directories again. The cursor stays on its file, or goes to `reveal`.
-function Tree:refresh(reveal)
-  if not self.root or not self.buf then
+-- Reads the directories again, of `root` if given. The cursor stays on its file, or goes to
+-- `reveal`. `self.root` changes only with the rows that go with it, so that nothing acts on rows
+-- of one directory as if they were in another.
+function Tree:refresh(reveal, root)
+  if not (root or self.wanted_root or self.root) or not self.buf then
     return
   end
   self.asked = self.asked + 1
   local asked = self.asked
   -- An answer that is overtaken by the next one must not take its destination with it.
   self.reveal = reveal or self.reveal
+  self.wanted_root = root or self.wanted_root
   self:request("tree", {
-    root = self.root,
+    root = self.wanted_root or self.root,
     open = vim.tbl_keys(self.open),
     reveal = self.reveal,
     hidden = self.hidden,
@@ -235,6 +236,7 @@ function Tree:refresh(reveal)
       return
     end
     self.reveal = nil
+    self.wanted_root = nil
     if err then
       return self:notify(err)
     end
@@ -274,7 +276,7 @@ function Tree:draw_title()
   if not win then
     return
   end
-  local title = vim.fn.fnamemodify(self.root, ":~")
+  local title = self.root and vim.fn.fnamemodify(self.root, ":~") or ""
   if self.progress then
     local total = math.max(self.progress.total, 1)
     title = ("%d%% %s"):format(math.floor(self.progress.done * 100 / total), self.progress.current)
@@ -403,7 +405,8 @@ end
 
 -- Opens a file in the window used last, but never in the tree or one like a terminal.
 function Tree:edit(path, command)
-  local name = vim.fn.fnameescape(vim.fn.fnamemodify(path, ":."))
+  -- Absolute, since the window it opens in can have another working directory.
+  local name = vim.fn.fnameescape(path)
   if command == "tabedit" then
     return vim.cmd.tabedit(name)
   end
@@ -461,7 +464,24 @@ function Tree:renamed(from, to)
   end
   each_file_buffer({ from }, function(buf, rest)
     local old = vim.api.nvim_buf_get_name(buf)
-    vim.api.nvim_buf_set_name(buf, vim.fs.normalize(to) .. rest)
+    local new = vim.fs.normalize(to) .. rest
+    -- A buffer can already have the new name, as one opened before the file was there.
+    local taken = vim.iter(vim.api.nvim_list_bufs()):find(function(other)
+      return other ~= buf and vim.fs.normalize(vim.api.nvim_buf_get_name(other)) == new
+    end)
+    if taken then
+      if vim.bo[taken].modified then
+        return self:notify(
+          ("%s is open with unsaved changes, so the buffer of %s keeps its old name"):format(new, old),
+          vim.log.levels.WARN
+        )
+      end
+      for _, win in ipairs(vim.fn.win_findbuf(taken)) do
+        pcall(vim.api.nvim_win_set_buf, win, buf)
+      end
+      vim.api.nvim_buf_delete(taken, { force = true })
+    end
+    vim.api.nvim_buf_set_name(buf, new)
     -- Neovim leaves an empty buffer with the old name behind.
     local left = vim.fn.bufnr("^" .. vim.fn.escape(old, "\\^$*.[]~") .. "$")
     if left > 0 and left ~= buf then

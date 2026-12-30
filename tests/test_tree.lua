@@ -4,6 +4,8 @@ local ok, probe = pcall(function()
   return vim.system({ bin, "--serve" }, { stdin = '{"id":1,"method":"hello"}\n' }):wait(10000)
 end)
 local available = ok and probe.code == 0 and (probe.stdout or ""):find('"protocol":1', 1, true) ~= nil
+-- One that was asked for by name has to be there; only a missing default is skipped.
+assert(available or not vim.env.FUTAE_BIN, "FUTAE_BIN is set, but is not futae 0.7.0 or later")
 
 local eq = MiniTest.expect.equality
 local root, futae, messages, original_notify
@@ -15,6 +17,10 @@ local T = MiniTest.new_set({
       end
       vim.cmd("silent! %bwipeout!")
       vim.cmd("silent! only!")
+      -- The window left can be the tree's.
+      vim.wo.winfixbuf = false
+      -- Clears what a case set with :lcd.
+      vim.cmd.cd(vim.fn.fnameescape(vim.fn.getcwd(-1, -1)))
       root = vim.fs.normalize(vim.uv.fs_realpath(vim.fn.tempname():match("^(.*)[/\\]")) .. "/tree-" .. vim.uv.hrtime())
       vim.fn.mkdir(root .. "/dir/資料", "p")
       for _, name in ipairs({ "a.txt", "b.txt", "dir/c.txt", "dir/資料/議事録.txt" }) do
@@ -107,6 +113,35 @@ T["opens files beside the tree"] = function()
   eq(vim.api.nvim_win_get_width(tree), 32)
 end
 
+T["opens the file shown, whatever the working directory of the window"] = function()
+  vim.fn.writefile({ "other" }, root .. "/dir/a.txt")
+  vim.cmd.lcd(vim.fn.fnameescape(root .. "/dir"))
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  vim.cmd.lcd(vim.fn.fnameescape(root))
+  press("j<CR>")
+  eq(vim.fs.normalize(vim.api.nvim_buf_get_name(0)), root .. "/a.txt")
+  eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), { "a.txt" })
+end
+
+T["a directory that can't be read leaves the tree where it was"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  local title = vim.wo.winbar
+  futae.open({ dir = root .. "/gone" })
+  vim.wait(5000, function()
+    return #messages > 0
+  end, 10)
+  eq(#messages, 1)
+  eq(lines(), CLOSED)
+  eq(vim.wo.winbar, title)
+  -- What is done next is done where the rows are.
+  answer("input", "new.txt")
+  press("a")
+  wait_for({ "▸ dir", "  a.txt", "  b.txt", "  new.txt" })
+  assert(vim.uv.fs_stat(root .. "/new.txt"))
+end
+
 T["creates, renames and undoes"] = function()
   vim.cmd.edit(root .. "/a.txt")
   local buf = vim.api.nvim_get_current_buf()
@@ -132,6 +167,31 @@ T["creates, renames and undoes"] = function()
   eq(vim.uv.fs_stat(root .. "/a.txt"), nil)
   press("u")
   wait_for({ "▸ dir", "  a.txt", "  b.txt", "  new.txt" })
+  eq(messages, {})
+end
+
+T["renames onto a name that is open but not yet a file"] = function()
+  vim.cmd.edit(vim.fn.fnameescape(root .. "/new.txt"))
+  local taken = vim.api.nvim_get_current_buf()
+  vim.cmd.edit(vim.fn.fnameescape(root .. "/a.txt"))
+  local buf = vim.api.nvim_get_current_buf()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  eq(vim.api.nvim_win_get_cursor(0)[1], 2)
+  answer("input", "new.txt")
+  press("cw")
+  wait_for({ "▸ dir", "  b.txt", "  new.txt" })
+  vim.wait(2000, function()
+    return vim.fs.basename(vim.api.nvim_buf_get_name(buf)) == "new.txt"
+  end, 10)
+  eq(vim.fs.normalize(vim.api.nvim_buf_get_name(buf)), root .. "/new.txt")
+  eq(vim.api.nvim_buf_is_valid(taken), false)
+  vim.api.nvim_buf_call(buf, function()
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "changed" })
+    vim.cmd.write()
+  end)
+  eq(vim.fn.readfile(root .. "/new.txt"), { "changed" })
+  eq(vim.uv.fs_stat(root .. "/a.txt"), nil)
   eq(messages, {})
 end
 
