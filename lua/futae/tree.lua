@@ -201,6 +201,8 @@ function Tree:close()
   if #vim.api.nvim_tabpage_list_wins(0) == 1 then
     -- The last window can't be closed, so it shows something else.
     vim.wo[win][0].winfixbuf = false
+    -- Unlike the other options this one stays with the window.
+    vim.wo[win][0].winfixwidth = false
     vim.cmd.enew()
   else
     vim.api.nvim_win_close(win, false)
