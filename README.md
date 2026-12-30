@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.svg" alt="futae" width="400"></p>
+
 # futae.nvim (二重)
 
 A file tree for Neovim, run by [futae](https://github.com/yukimemi/futae).
@@ -6,7 +8,32 @@ Neovim only draws the tree and handles the keys. Reading directories, copying, t
 
 ## Install
 
-Neovim 0.11 or later, and [futae](https://github.com/yukimemi/futae) 0.7.0 or later on `PATH`. With lazy.nvim:
+Neovim 0.11 or later, and [futae](https://github.com/yukimemi/futae) 0.7.0 or later on `PATH`.
+
+With [rvpm](https://github.com/yukimemi/rvpm) (recommended):
+
+```sh
+rvpm add yukimemi/futae.nvim --on-cmd '/^Futae.*$/'
+```
+
+Or in `config.toml`:
+
+```toml
+[[plugins]]
+url = "https://github.com/yukimemi/futae.nvim"
+on_cmd = ["/^Futae.*$/"]
+```
+
+No `setup()` call is required. To change the [defaults](#configure), add `setup` (rvpm 3.48.0 or later), e.g. `setup = { side = "right" }`.
+
+Keys that open the tree go in the plugin's `init.lua` hook (`rvpm edit yukimemi/futae.nvim --init`):
+
+```lua
+vim.keymap.set("n", "<up>", "<cmd>FutaeToggle<cr>", { desc = "File tree" })
+vim.keymap.set("n", "<c-up>", "<cmd>FutaeResume<cr>", { desc = "File tree as it was left" })
+```
+
+Or with [lazy.nvim](https://github.com/folke/lazy.nvim):
 
 ```lua
 {
