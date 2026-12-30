@@ -8,7 +8,7 @@ Neovim only draws the tree and handles the keys. Reading directories, copying, t
 
 ## Install
 
-Neovim 0.11 or later, and [futae](https://github.com/yukimemi/futae) 0.7.0 or later on `PATH`. 
+Neovim 0.11 or later, and [futae](https://github.com/yukimemi/futae) 0.7.0 or later on `PATH`.
 
 With [rvpm](https://github.com/yukimemi/rvpm) (recommended):
 
