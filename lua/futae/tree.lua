@@ -149,7 +149,8 @@ function Tree:transfer(mode, paths, dest, conflict)
           return answer[2]
         end,
       }, function(answer)
-        if answer then
+        -- The answer can come after a rename moved something else to `dest`.
+        if answer and self:is_current() then
           self:transfer(mode, paths, dest, answer[1])
         end
       end)

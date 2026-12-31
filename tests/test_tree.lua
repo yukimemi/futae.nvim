@@ -485,10 +485,13 @@ T["files are left alone until the tree is read again after a rename"] = function
   futae.open({ dir = root })
   wait_for(CLOSED)
   require("futae.client").start = start
-  local inputs, input = 0, vim.ui.input
-  vim.ui.input = function()
+  local inputs, input, pending = 0, vim.ui.input, nil
+  vim.ui.input = function(_, callback)
     inputs = inputs + 1
+    pending = callback
   end
+  -- A question left open before, to be answered while the rows are from before.
+  press("Gkcw")
   edit({ "dir", "b.txt", "a.txt" })
   -- Answers are held back, as if they took long.
   local held, request = {}, client.request
@@ -517,10 +520,11 @@ T["files are left alone until the tree is read again after a rename"] = function
     return vim.bo.filetype == "futae" and #held >= 3
   end, 10)
   eq(lines(), CLOSED)
-  for _, key in ipairs({ "cw", "a", "yy", "R" }) do
+  for _, key in ipairs({ "cw", "a", "yy", "R", "<CR>" }) do
     press("Gk" .. key)
   end
-  eq({ inputs, #messages, vim.bo.filetype }, { 0, 4, "futae" })
+  pending("x.txt")
+  eq({ inputs, #messages, vim.bo.filetype }, { 1, 6, "futae" })
 
   client.request = request
   while #held > 0 do
@@ -529,7 +533,7 @@ T["files are left alone until the tree is read again after a rename"] = function
   vim.wait(300)
   press("Gkcw")
   vim.ui.input = input
-  eq({ inputs, vim.fn.readfile(root .. "/a.txt") }, { 1, { "b.txt" } })
+  eq({ inputs, vim.fn.readfile(root .. "/a.txt"), vim.fn.filereadable(root .. "/x.txt") }, { 2, { "b.txt" }, 0 })
 end
 
 T["lines deleted while names are written are not lost"] = function()
