@@ -158,14 +158,37 @@ T["floats over the windows, and closes when a file is opened"] = function()
 end
 
 T["a floating tree opens files where there is no window for them"] = function()
-  vim.bo.buftype = "nofile"
-  local other = vim.api.nvim_get_current_win()
+  for keys, layout in pairs({ ["<CR>"] = "row", ["<C-x>"] = "col" }) do
+    vim.bo.buftype = "nofile"
+    local other = vim.api.nvim_get_current_win()
+    futae.open({ dir = root, float = true })
+    wait_for(CLOSED)
+    press("ggj" .. keys)
+    eq(vim.fs.basename(vim.api.nvim_buf_get_name(0)), "a.txt")
+    assert(vim.api.nvim_get_current_win() ~= other)
+    eq(#vim.api.nvim_tabpage_list_wins(0), 2)
+    eq(vim.fn.winlayout()[1], layout)
+    vim.cmd("only!")
+    vim.cmd("enew!")
+  end
+end
+
+T["a file that can't be opened leaves the floating tree"] = function()
+  vim.cmd.edit(root .. "/b.txt")
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "changed" })
+  local hidden = vim.o.hidden
+  vim.o.hidden = false
   futae.open({ dir = root, float = true })
   wait_for(CLOSED)
-  press("j<CR>")
-  eq(vim.fs.basename(vim.api.nvim_buf_get_name(0)), "a.txt")
-  assert(vim.api.nvim_get_current_win() ~= other)
+  local win = vim.api.nvim_get_current_win()
+  pcall(press, "ggj<CR>")
+  vim.o.hidden = hidden
+  eq(vim.api.nvim_get_current_win(), win)
   eq(#vim.api.nvim_tabpage_list_wins(0), 2)
+  -- The one that is open already only needs its window, and keeps its changes.
+  press("G<CR>")
+  eq(lines(), { "changed" })
+  eq({ #vim.api.nvim_tabpage_list_wins(0), vim.bo.modified }, { 1, true })
 end
 
 T["the tree is either at the side or floating"] = function()
@@ -193,6 +216,16 @@ T["the tree is either at the side or floating"] = function()
   eq(windows(), { "", "editor" })
   press("q")
   eq({ windows(), vim.bo.filetype, vim.wo.winfixbuf }, { { "" }, "", false })
+  -- What was closed last, not what was shown last.
+  futae.open({ dir = root })
+  vim.cmd.tabnew()
+  futae.open({ dir = root, float = true })
+  vim.cmd.tabprevious()
+  futae.close()
+  futae.resume()
+  eq(windows(), { "", "" })
+  futae.close()
+  vim.cmd("silent! tabonly!")
   eq(messages, {})
 end
 
@@ -546,6 +579,8 @@ T["taking changes back while names are written goes back to the tree"] = functio
   wait_for({ "▸ dir", "  b.txt", "  x.txt" })
   eq({ vim.bo.filetype, vim.fn.readfile(root .. "/b.txt") }, { "futae", { "a.txt" } })
   eq(messages, {})
+  -- The rows can be right before the tree is read for the last time.
+  vim.wait(300)
 
   -- Also if something could not be renamed.
   vim.fn.delete(root .. "/b.txt")

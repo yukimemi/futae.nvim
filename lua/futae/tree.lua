@@ -268,7 +268,6 @@ function Tree:show(root, reveal, float)
   if float == nil then
     float = self.float or false
   end
-  self.float = float
   if not self.buf or not vim.api.nvim_buf_is_valid(self.buf) then
     self:_create_buffer()
   end
@@ -277,6 +276,7 @@ function Tree:show(root, reveal, float)
     self:close()
     win = nil
   end
+  self.float = float
   if not win then
     win = vim.api.nvim_open_win(self.buf, true, float and self:float_config() or {
       split = self.opts.side,
@@ -296,6 +296,8 @@ function Tree:close()
   if not win or not names.stop(self) then
     return
   end
+  -- Another tab page can have it the other way.
+  self.float = self:is_float(win)
   if #vim.api.nvim_tabpage_list_wins(0) == 1 then
     -- The last window can't be closed, so it shows something else.
     vim.wo[win][0].winfixbuf = false
@@ -519,13 +521,44 @@ function Tree:targets()
   end, paths)
 end
 
+-- File names can hold a literal $NAME, which must not become the value of the variable.
+local function normalize(path)
+  return vim.fs.normalize(path, { expand_env = false })
+end
+
+-- Neovim matches buffer names ignoring case where 'fileignorecase' is set, as on Windows.
+local function key(name)
+  name = normalize(name)
+  return vim.o.fileignorecase and vim.fn.tolower(name) or name
+end
+
 -- Opens a file in the window used last, but never in the tree or one like a terminal. A floating
 -- tree would cover it, so that is closed.
 function Tree:edit(path, command)
+  local tree_win = self:window()
+  if not self:is_float(tree_win) then
+    return self:open_file(path, command, tree_win)
+  end
+  local ok, err = pcall(self.open_file, self, path, command, nil)
+  -- An autocommand can fail with the file open.
+  if ok or key(vim.api.nvim_buf_get_name(0)) == key(path) then
+    self.float = true
+    vim.api.nvim_win_close(tree_win, false)
+  else
+    vim.api.nvim_set_current_win(tree_win)
+  end
+  if not ok then
+    error(err, 0)
+  end
+end
+
+-- `beside` is the tree at the side, if it is there.
+function Tree:open_file(path, command, beside)
   -- Absolute, since the window it opens in can have another working directory.
   local name = vim.fn.fnameescape(path)
-  local tree_win = self:window()
-  local float = self:is_float(tree_win)
+  if command == "tabedit" then
+    return vim.cmd.tabedit(name)
+  end
   local function usable(win)
     return win ~= 0
       and vim.api.nvim_win_is_valid(win)
@@ -537,28 +570,24 @@ function Tree:edit(path, command)
   if not usable(target) then
     target = vim.iter(vim.api.nvim_tabpage_list_wins(0)):find(usable)
   end
-  if float then
-    self:close()
-  end
-  if command == "tabedit" then
-    vim.cmd.tabedit(name)
-  elseif target then
+  if target then
     vim.api.nvim_set_current_win(target)
-    vim.cmd({ cmd = command, args = { name } })
+    -- One that is there already would be read again, which fails if it was changed.
+    if command ~= "edit" or key(vim.api.nvim_buf_get_name(0)) ~= key(path) then
+      vim.cmd({ cmd = command, args = { name } })
+    end
   else
-    local side = self.opts.side == "left" and "right" or "left"
+    local split = self.opts.side == "left" and "right" or "left"
+    if command == "split" and not beside then
+      split = "below"
+    end
     local buf = vim.api.nvim_create_buf(true, false)
-    vim.api.nvim_open_win(buf, true, { split = side, win = float and -1 or tree_win })
+    vim.api.nvim_open_win(buf, true, { split = split, win = beside or -1 })
     vim.cmd({ cmd = "edit", args = { name } })
-    if not float then
-      vim.api.nvim_win_set_width(tree_win, self.opts.width)
+    if beside then
+      vim.api.nvim_win_set_width(beside, self.opts.width)
     end
   end
-end
-
--- File names can hold a literal $NAME, which must not become the value of the variable.
-local function normalize(path)
-  return vim.fs.normalize(path, { expand_env = false })
 end
 
 local function below(path, dir)
@@ -614,12 +643,6 @@ function Tree:followed(paths, moved)
   return vim.tbl_map(function(path)
     return path and follow_native(path, moved)
   end, paths)
-end
-
--- Neovim matches buffer names ignoring case where 'fileignorecase' is set, as on Windows.
-local function key(name)
-  name = normalize(name)
-  return vim.o.fileignorecase and vim.fn.tolower(name) or name
 end
 
 local function set_buffer_name(buf, name)
