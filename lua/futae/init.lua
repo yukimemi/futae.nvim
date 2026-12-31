@@ -5,6 +5,8 @@ local defaults = {
   config = nil, -- futae config file to use instead of the default ones
   side = "left", -- or "right"
   width = 32,
+  -- The floating window. Its size is a part of the screen.
+  float = { width = 0.5, height = 0.8, border = "rounded" },
   icons = true, -- needs a Nerd Font; file icons come from nvim-web-devicons if installed
   follow = true, -- move to the current file when changing buffers
   -- false removes a key. A function gets the tree.
@@ -69,19 +71,22 @@ function M.setup(opts)
 end
 
 -- Shows the tree of `opts.dir`, by default the working directory, and goes to the current file.
+-- With `opts.float` it is in a floating window, which closes when a file is opened from it.
 function M.open(opts)
   opts = opts or {}
   local dir = opts.dir and vim.fn.fnamemodify(vim.fs.normalize(opts.dir), ":p") or vim.fn.getcwd()
   local file = current_file()
-  get():show(dir, file and is_below(file, dir) and file or nil)
+  get():show(dir, file and is_below(file, dir) and file or nil, opts.float or false)
 end
 
 function M.close()
   get():close()
 end
 
+-- With `opts.float` a tree at the side becomes a floating one.
 function M.toggle(opts)
-  if get():window() then
+  local win = get():window()
+  if win and (not (opts and opts.float) or get():is_float(win)) then
     M.close()
   else
     M.open(opts)
@@ -116,6 +121,12 @@ function M._entered()
   local file = current_file()
   if file and tree.root and is_below(file, tree.root) then
     tree:refresh(file)
+  end
+end
+
+function M._resized()
+  if tree then
+    tree:resize_floats()
   end
 end
 

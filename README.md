@@ -39,6 +39,7 @@ Keys that open the tree go in the plugin's `init.lua` hook (`rvpm edit yukimemi/
 
 ```lua
 vim.keymap.set("n", "<up>", "<cmd>FutaeToggle<cr>", { desc = "File tree" })
+vim.keymap.set("n", "<s-up>", "<cmd>FutaeFloat<cr>", { desc = "Floating file tree" })
 vim.keymap.set("n", "<c-up>", "<cmd>FutaeResume<cr>", { desc = "File tree as it was left" })
 ```
 
@@ -49,9 +50,10 @@ Or with [lazy.nvim](https://github.com/folke/lazy.nvim):
   "yukimemi/futae.nvim",
   dependencies = { "nvim-tree/nvim-web-devicons" }, -- optional
   opts = {},
-  cmd = { "Futae", "FutaeToggle", "FutaeResume" },
+  cmd = { "Futae", "FutaeToggle", "FutaeFloat", "FutaeResume" },
   keys = {
     { "<up>", "<cmd>FutaeToggle<cr>", desc = "File tree" },
+    { "<s-up>", "<cmd>FutaeFloat<cr>", desc = "Floating file tree" },
     { "<c-up>", "<cmd>FutaeResume<cr>", desc = "File tree as it was left" },
   },
 }
@@ -59,6 +61,7 @@ Or with [lazy.nvim](https://github.com/folke/lazy.nvim):
 
 - `:Futae [dir]` shows the tree of a directory, by default the working directory, and goes to the current file.
 - `:FutaeToggle` does that, or closes the tree.
+- `:FutaeFloat` does the same in a floating window. It closes when a file is opened from it.
 - `:FutaeResume` shows the tree as it was left, or closes it.
 
 ## Keys
@@ -95,6 +98,8 @@ require("futae").setup({
   config = nil, -- futae config file to use instead of the default ones
   side = "left", -- or "right"
   width = 32,
+  -- The floating window. Its size is a part of the screen.
+  float = { width = 0.5, height = 0.8, border = "rounded" },
   icons = true, -- needs a Nerd Font; file icons come from nvim-web-devicons if installed
   follow = true, -- move to the current file when changing buffers
   keys = {}, -- added to the ones above; false removes one

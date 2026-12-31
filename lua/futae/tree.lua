@@ -185,6 +185,38 @@ function Tree:window()
   end
 end
 
+function Tree:is_float(win)
+  return vim.api.nvim_win_get_config(win).relative ~= ""
+end
+
+-- In the middle of the screen.
+function Tree:float_config()
+  local opts = self.opts.float
+  local lines = vim.o.lines - vim.o.cmdheight
+  -- The border is around it.
+  local width = math.max(math.floor(vim.o.columns * opts.width) - 2, 1)
+  local height = math.max(math.floor(lines * opts.height) - 2, 1)
+  return {
+    relative = "editor",
+    width = width,
+    height = height,
+    row = math.max(math.floor((lines - height) / 2) - 1, 0),
+    col = math.max(math.floor((vim.o.columns - width) / 2) - 1, 0),
+    border = opts.border,
+    -- Below the ones that ask for a name.
+    zindex = 40,
+  }
+end
+
+function Tree:resize_floats()
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    local buf = vim.api.nvim_win_get_buf(win)
+    if (buf == self.buf or (self.names and buf == self.names.buf)) and self:is_float(win) then
+      vim.api.nvim_win_set_config(win, self:float_config())
+    end
+  end
+end
+
 -- Options of a window belong to the buffer in it as well, so each buffer needs them.
 local function dress(win)
   for name, value in pairs({
@@ -196,6 +228,7 @@ local function dress(win)
     foldcolumn = "0",
     statuscolumn = "",
     cursorline = true,
+    colorcolumn = "",
     wrap = false,
     list = false,
     spell = false,
@@ -227,16 +260,25 @@ function Tree:_create_buffer()
   end
 end
 
-function Tree:show(root, reveal)
+-- `float` is where to show it: in a floating window, at the side, or if nil as the last time.
+function Tree:show(root, reveal, float)
   if not names.stop(self) then
     return
+  end
+  if float == nil then
+    float = self.float or false
   end
   if not self.buf or not vim.api.nvim_buf_is_valid(self.buf) then
     self:_create_buffer()
   end
   local win = self:window()
+  if win and self:is_float(win) ~= float then
+    self:close()
+    win = nil
+  end
+  self.float = float
   if not win then
-    win = vim.api.nvim_open_win(self.buf, true, {
+    win = vim.api.nvim_open_win(self.buf, true, float and self:float_config() or {
       split = self.opts.side,
       win = -1,
       width = self.opts.width,
@@ -254,6 +296,8 @@ function Tree:close()
   if not win or not names.stop(self) then
     return
   end
+  -- Another tab page can have it the other way.
+  self.float = self:is_float(win)
   if #vim.api.nvim_tabpage_list_wins(0) == 1 then
     -- The last window can't be closed, so it shows something else.
     vim.wo[win][0].winfixbuf = false
@@ -477,12 +521,20 @@ function Tree:targets()
   end, paths)
 end
 
--- Opens a file in the window used last, but never in the tree or one like a terminal.
-function Tree:edit(path, command)
-  -- Absolute, since the window it opens in can have another working directory.
-  local name = vim.fn.fnameescape(path)
+-- File names can hold a literal $NAME, which must not become the value of the variable.
+local function normalize(path)
+  return vim.fs.normalize(path, { expand_env = false })
+end
+
+-- Neovim matches buffer names ignoring case where 'fileignorecase' is set, as on Windows.
+local function key(name)
+  name = normalize(name)
+  return vim.o.fileignorecase and vim.fn.tolower(name) or name
+end
+
+local function file_window(command)
   if command == "tabedit" then
-    return vim.cmd.tabedit(name)
+    return
   end
   local function usable(win)
     return win ~= 0
@@ -492,25 +544,82 @@ function Tree:edit(path, command)
       and not vim.wo[win].winfixbuf
   end
   local target = vim.fn.win_getid(vim.fn.winnr("#"))
-  if not usable(target) then
-    target = vim.iter(vim.api.nvim_tabpage_list_wins(0)):find(usable)
+  if usable(target) then
+    return target
   end
-  if target then
-    vim.api.nvim_set_current_win(target)
-    vim.cmd({ cmd = command, args = { name } })
+  return vim.iter(vim.api.nvim_tabpage_list_wins(0)):find(usable)
+end
+
+-- Opens a file in the window used last, but never in the tree or one like a terminal. A floating
+-- tree would cover it, so that is closed.
+function Tree:edit(path, command)
+  local tree_win = self:window()
+  local target = file_window(command)
+  if not self:is_float(tree_win) then
+    return self:open_file(path, command, target, tree_win)
+  end
+  local selected = key(path)
+  local function shows_file(win)
+    return vim.api.nvim_win_get_config(win).relative == ""
+      and key(vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win))) == selected
+  end
+
+  -- An unrelated window that already showed the file does not make this open succeed.
+  local already_shown = {}
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    if shows_file(win) then
+      already_shown[win] = true
+    end
+  end
+
+  local ok, reused = pcall(self.open_file, self, path, command, target)
+  -- WinEnter can throw before the open can report that it reused the destination.
+  local edit_target = command == "edit" and target
+  local shown = false
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    if (win == edit_target or win == reused or not already_shown[win]) and shows_file(win) then
+      shown = true
+      break
+    end
+  end
+  if shown then
+    self.float = true
+    vim.api.nvim_win_close(tree_win, false)
   else
-    local side = self.opts.side == "left" and "right" or "left"
-    local buf = vim.api.nvim_create_buf(true, false)
-    local tree_win = self:window()
-    vim.api.nvim_open_win(buf, true, { split = side, win = tree_win })
-    vim.cmd({ cmd = "edit", args = { name } })
-    vim.api.nvim_win_set_width(tree_win, self.opts.width)
+    vim.api.nvim_set_current_win(tree_win)
+  end
+  if not ok then
+    error(reused, 0)
   end
 end
 
--- File names can hold a literal $NAME, which must not become the value of the variable.
-local function normalize(path)
-  return vim.fs.normalize(path, { expand_env = false })
+-- `beside` is the tree at the side, if it is there.
+function Tree:open_file(path, command, target, beside)
+  -- Absolute, since the window it opens in can have another working directory.
+  local name = vim.fn.fnameescape(path)
+  if command == "tabedit" then
+    vim.cmd.tabedit(name)
+    return
+  end
+  if target then
+    vim.api.nvim_set_current_win(target)
+    -- One that is there already would be read again, which fails if it was changed.
+    if command == "edit" and key(vim.api.nvim_buf_get_name(0)) == key(path) then
+      return vim.api.nvim_get_current_win()
+    end
+    vim.cmd({ cmd = command, args = { name } })
+  else
+    local split = self.opts.side == "left" and "right" or "left"
+    if command == "split" and not beside then
+      split = "below"
+    end
+    local buf = vim.api.nvim_create_buf(true, false)
+    vim.api.nvim_open_win(buf, true, { split = split, win = beside or -1 })
+    vim.cmd({ cmd = "edit", args = { name } })
+    if beside then
+      vim.api.nvim_win_set_width(beside, self.opts.width)
+    end
+  end
 end
 
 local function below(path, dir)
@@ -566,12 +675,6 @@ function Tree:followed(paths, moved)
   return vim.tbl_map(function(path)
     return path and follow_native(path, moved)
   end, paths)
-end
-
--- Neovim matches buffer names ignoring case where 'fileignorecase' is set, as on Windows.
-local function key(name)
-  name = normalize(name)
-  return vim.o.fileignorecase and vim.fn.tolower(name) or name
 end
 
 local function set_buffer_name(buf, name)
