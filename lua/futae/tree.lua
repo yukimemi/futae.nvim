@@ -185,6 +185,38 @@ function Tree:window()
   end
 end
 
+function Tree:is_float(win)
+  return vim.api.nvim_win_get_config(win).relative ~= ""
+end
+
+-- In the middle of the screen.
+function Tree:float_config()
+  local opts = self.opts.float
+  local lines = vim.o.lines - vim.o.cmdheight
+  -- The border is around it.
+  local width = math.max(math.floor(vim.o.columns * opts.width) - 2, 1)
+  local height = math.max(math.floor(lines * opts.height) - 2, 1)
+  return {
+    relative = "editor",
+    width = width,
+    height = height,
+    row = math.max(math.floor((lines - height) / 2) - 1, 0),
+    col = math.max(math.floor((vim.o.columns - width) / 2) - 1, 0),
+    border = opts.border,
+    -- Below the ones that ask for a name.
+    zindex = 40,
+  }
+end
+
+function Tree:resize_floats()
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    local buf = vim.api.nvim_win_get_buf(win)
+    if (buf == self.buf or (self.names and buf == self.names.buf)) and self:is_float(win) then
+      vim.api.nvim_win_set_config(win, self:float_config())
+    end
+  end
+end
+
 -- Options of a window belong to the buffer in it as well, so each buffer needs them.
 local function dress(win)
   for name, value in pairs({
@@ -196,6 +228,7 @@ local function dress(win)
     foldcolumn = "0",
     statuscolumn = "",
     cursorline = true,
+    colorcolumn = "",
     wrap = false,
     list = false,
     spell = false,
@@ -227,16 +260,25 @@ function Tree:_create_buffer()
   end
 end
 
-function Tree:show(root, reveal)
+-- `float` is where to show it: in a floating window, at the side, or if nil as the last time.
+function Tree:show(root, reveal, float)
   if not names.stop(self) then
     return
   end
+  if float == nil then
+    float = self.float or false
+  end
+  self.float = float
   if not self.buf or not vim.api.nvim_buf_is_valid(self.buf) then
     self:_create_buffer()
   end
   local win = self:window()
+  if win and self:is_float(win) ~= float then
+    self:close()
+    win = nil
+  end
   if not win then
-    win = vim.api.nvim_open_win(self.buf, true, {
+    win = vim.api.nvim_open_win(self.buf, true, float and self:float_config() or {
       split = self.opts.side,
       win = -1,
       width = self.opts.width,
@@ -477,13 +519,13 @@ function Tree:targets()
   end, paths)
 end
 
--- Opens a file in the window used last, but never in the tree or one like a terminal.
+-- Opens a file in the window used last, but never in the tree or one like a terminal. A floating
+-- tree would cover it, so that is closed.
 function Tree:edit(path, command)
   -- Absolute, since the window it opens in can have another working directory.
   local name = vim.fn.fnameescape(path)
-  if command == "tabedit" then
-    return vim.cmd.tabedit(name)
-  end
+  local tree_win = self:window()
+  local float = self:is_float(tree_win)
   local function usable(win)
     return win ~= 0
       and vim.api.nvim_win_is_valid(win)
@@ -495,16 +537,22 @@ function Tree:edit(path, command)
   if not usable(target) then
     target = vim.iter(vim.api.nvim_tabpage_list_wins(0)):find(usable)
   end
-  if target then
+  if float then
+    self:close()
+  end
+  if command == "tabedit" then
+    vim.cmd.tabedit(name)
+  elseif target then
     vim.api.nvim_set_current_win(target)
     vim.cmd({ cmd = command, args = { name } })
   else
     local side = self.opts.side == "left" and "right" or "left"
     local buf = vim.api.nvim_create_buf(true, false)
-    local tree_win = self:window()
-    vim.api.nvim_open_win(buf, true, { split = side, win = tree_win })
+    vim.api.nvim_open_win(buf, true, { split = side, win = float and -1 or tree_win })
     vim.cmd({ cmd = "edit", args = { name } })
-    vim.api.nvim_win_set_width(tree_win, self.opts.width)
+    if not float then
+      vim.api.nvim_win_set_width(tree_win, self.opts.width)
+    end
   end
 end
 

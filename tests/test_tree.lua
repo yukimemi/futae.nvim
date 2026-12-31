@@ -135,6 +135,84 @@ T["opens files beside the tree"] = function()
   eq(vim.api.nvim_win_get_width(tree), 32)
 end
 
+T["floats over the windows, and closes when a file is opened"] = function()
+  vim.cmd.edit(root .. "/b.txt")
+  local file = vim.api.nvim_get_current_win()
+  local function relative()
+    return vim.api.nvim_win_get_config(0).relative
+  end
+  for keys, count in pairs({ ["<CR>"] = 1, ["<C-v>"] = 2, ["<C-x>"] = 2, ["<C-t>"] = 1 }) do
+    vim.cmd.FutaeFloat()
+    futae.open({ dir = root, float = true })
+    wait_for(CLOSED)
+    eq({ relative(), #vim.api.nvim_tabpage_list_wins(0) }, { "editor", 2 })
+    eq(vim.api.nvim_win_get_width(file), vim.o.columns)
+    press("ggj" .. keys)
+    eq(vim.fs.basename(vim.api.nvim_buf_get_name(0)), "a.txt")
+    eq({ relative(), #vim.api.nvim_tabpage_list_wins(0) }, { "", count })
+    vim.cmd("silent! tabonly!")
+    vim.cmd("silent! only!")
+    file = vim.api.nvim_get_current_win()
+  end
+  eq(messages, {})
+end
+
+T["a floating tree opens files where there is no window for them"] = function()
+  vim.bo.buftype = "nofile"
+  local other = vim.api.nvim_get_current_win()
+  futae.open({ dir = root, float = true })
+  wait_for(CLOSED)
+  press("j<CR>")
+  eq(vim.fs.basename(vim.api.nvim_buf_get_name(0)), "a.txt")
+  assert(vim.api.nvim_get_current_win() ~= other)
+  eq(#vim.api.nvim_tabpage_list_wins(0), 2)
+end
+
+T["the tree is either at the side or floating"] = function()
+  local function windows()
+    return vim.tbl_map(function(win)
+      return vim.api.nvim_win_get_config(win).relative
+    end, vim.api.nvim_tabpage_list_wins(0))
+  end
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  vim.cmd.FutaeFloat()
+  eq(windows(), { "", "editor" })
+  vim.cmd.FutaeFloat()
+  eq(windows(), { "" })
+  -- As it was left.
+  futae.resume()
+  eq(windows(), { "", "editor" })
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  eq(windows(), { "", "" })
+  eq(vim.api.nvim_win_get_width(0), 32)
+  -- Alone, it leaves an ordinary window behind.
+  vim.cmd("only!")
+  vim.cmd.FutaeFloat()
+  eq(windows(), { "", "editor" })
+  press("q")
+  eq({ windows(), vim.bo.filetype, vim.wo.winfixbuf }, { { "" }, "", false })
+  eq(messages, {})
+end
+
+T["names are edited in a floating tree, which stays on the screen"] = function()
+  futae.open({ dir = root, float = true })
+  wait_for(CLOSED)
+  local win = vim.api.nvim_get_current_win()
+  press("Rjccz.txt<Esc>")
+  local columns = vim.o.columns
+  vim.o.columns = 40
+  vim.api.nvim_exec_autocmds("VimResized", {})
+  local config = vim.api.nvim_win_get_config(win)
+  vim.o.columns = columns
+  assert(config.col + config.width + 2 <= 40, vim.inspect(config))
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  b.txt", "  z.txt" })
+  eq(vim.api.nvim_get_current_win(), win)
+  press("q")
+end
+
 T["opens the file shown, whatever the working directory of the window"] = function()
   vim.fn.writefile({ "other" }, root .. "/dir/a.txt")
   vim.cmd.lcd(vim.fn.fnameescape(root .. "/dir"))
