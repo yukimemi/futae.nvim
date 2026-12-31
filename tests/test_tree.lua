@@ -195,6 +195,29 @@ T["a file that can't be opened leaves the floating tree"] = function()
   eq({ #vim.api.nvim_tabpage_list_wins(0), vim.bo.modified }, { 2, true })
 end
 
+T["a floating tree closes when WinEnter fails in the window already showing the file"] = function()
+  vim.cmd.edit(root .. "/b.txt")
+  local destination = vim.api.nvim_get_current_win()
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "changed" })
+  futae.open({ dir = root, float = true })
+  wait_for(CLOSED)
+  local tree = vim.api.nvim_get_current_win()
+  vim.api.nvim_create_autocmd("WinEnter", {
+    buffer = vim.api.nvim_win_get_buf(destination),
+    once = true,
+    callback = function()
+      error("enter hook failed")
+    end,
+  })
+  press("G")
+  local opened, err = pcall(vim.fn.maparg("<CR>", "n", false, true).callback)
+  eq(opened, false)
+  assert(tostring(err):find("enter hook failed", 1, true), tostring(err))
+  eq(vim.api.nvim_win_is_valid(tree), false)
+  eq(vim.api.nvim_get_current_win(), destination)
+  eq(lines(), { "changed" })
+end
+
 T["a floating tree closes when the file is shown despite an error and a focus change"] = function()
   vim.cmd.edit(root .. "/b.txt")
   local other = vim.api.nvim_get_current_win()

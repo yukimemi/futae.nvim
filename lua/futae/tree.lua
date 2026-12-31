@@ -532,12 +532,31 @@ local function key(name)
   return vim.o.fileignorecase and vim.fn.tolower(name) or name
 end
 
+local function file_window(command)
+  if command == "tabedit" then
+    return
+  end
+  local function usable(win)
+    return win ~= 0
+      and vim.api.nvim_win_is_valid(win)
+      and vim.api.nvim_win_get_config(win).relative == ""
+      and vim.bo[vim.api.nvim_win_get_buf(win)].buftype == ""
+      and not vim.wo[win].winfixbuf
+  end
+  local target = vim.fn.win_getid(vim.fn.winnr("#"))
+  if usable(target) then
+    return target
+  end
+  return vim.iter(vim.api.nvim_tabpage_list_wins(0)):find(usable)
+end
+
 -- Opens a file in the window used last, but never in the tree or one like a terminal. A floating
 -- tree would cover it, so that is closed.
 function Tree:edit(path, command)
   local tree_win = self:window()
+  local target = file_window(command)
   if not self:is_float(tree_win) then
-    return self:open_file(path, command, tree_win)
+    return self:open_file(path, command, target, tree_win)
   end
   local selected = key(path)
   local function shows_file(win)
@@ -553,11 +572,12 @@ function Tree:edit(path, command)
     end
   end
 
-  local ok, reused = pcall(self.open_file, self, path, command, nil)
-  -- Autocommands can change focus, throw after opening the file, or replace its buffer.
+  local ok, reused = pcall(self.open_file, self, path, command, target)
+  -- WinEnter can throw before the open can report that it reused the destination.
+  local edit_target = command == "edit" and target
   local shown = false
   for _, win in ipairs(vim.api.nvim_list_wins()) do
-    if (win == reused or not already_shown[win]) and shows_file(win) then
+    if (win == edit_target or win == reused or not already_shown[win]) and shows_file(win) then
       shown = true
       break
     end
@@ -574,23 +594,12 @@ function Tree:edit(path, command)
 end
 
 -- `beside` is the tree at the side, if it is there.
-function Tree:open_file(path, command, beside)
+function Tree:open_file(path, command, target, beside)
   -- Absolute, since the window it opens in can have another working directory.
   local name = vim.fn.fnameescape(path)
   if command == "tabedit" then
     vim.cmd.tabedit(name)
     return
-  end
-  local function usable(win)
-    return win ~= 0
-      and vim.api.nvim_win_is_valid(win)
-      and vim.api.nvim_win_get_config(win).relative == ""
-      and vim.bo[vim.api.nvim_win_get_buf(win)].buftype == ""
-      and not vim.wo[win].winfixbuf
-  end
-  local target = vim.fn.win_getid(vim.fn.winnr("#"))
-  if not usable(target) then
-    target = vim.iter(vim.api.nvim_tabpage_list_wins(0)):find(usable)
   end
   if target then
     vim.api.nvim_set_current_win(target)
