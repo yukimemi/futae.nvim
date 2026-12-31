@@ -544,6 +544,49 @@ T["names are not edited while a file operation runs"] = function()
   eq(vim.fn.readfile(root .. "/x.txt"), { "a.txt" })
 end
 
+T["a question answered while names are edited moves nothing"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  vim.fn.writefile({ "other" }, root .. "/dir/a.txt")
+  press("ggjddggl")
+  local open = { "▾ dir", "  ▸ 資料", "    a.txt", "    c.txt", "  a.txt", "  b.txt" }
+  wait_for(open)
+  local original, reply = vim.ui.select, nil
+  vim.ui.select = function(_, _, callback)
+    reply = callback
+  end
+  press("ggp")
+  vim.wait(5000, function()
+    return reply ~= nil
+  end, 10)
+  vim.ui.select = original
+  press("R")
+  eq(vim.bo.filetype, "futae-names")
+  reply({ "replace" })
+  eq(#messages, 1)
+  press("<Esc>")
+  wait_for(open)
+  eq(vim.fn.readfile(root .. "/dir/a.txt"), { "other" })
+end
+
+T["names can be written after futae could not be started"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "x.txt", "b.txt" })
+  futae.stop()
+  vim.wait(200)
+  local client = require("futae.client")
+  local start = client.start
+  client.start = function()
+    return nil, "could not start"
+  end
+  vim.cmd.write()
+  client.start = start
+  eq({ #messages, vim.bo.modified }, { 1, true })
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  b.txt", "  x.txt" })
+end
+
 T["names are not edited before the tree is read again"] = function()
   local start, client = require("futae.client").start, nil
   require("futae.client").start = function(...)

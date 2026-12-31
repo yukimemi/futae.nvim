@@ -137,7 +137,7 @@ local function save(tree, names)
       settle()
     end
   end
-  tree:request("rename_all", { renames = renames }, function(err, result)
+  local sent = tree:request("rename_all", { renames = renames }, function(err, result)
     if err then
       failed = err
       finish()
@@ -152,7 +152,7 @@ local function save(tree, names)
     finish()
   end)
   -- The client the renames went to.
-  names.writing = not finished and tree.client or nil
+  names.writing = sent and not finished and tree.client or nil
   -- Until it is known whether the names were renamed, so that `:wq` doesn't quit if they were not.
   vim.wait(5000, function()
     return finished or not tree.client or tree.client.dead

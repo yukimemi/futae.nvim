@@ -50,7 +50,14 @@ function Tree:notify(message, level)
   vim.notify("futae: " .. message, level or vim.log.levels.ERROR)
 end
 
+-- `done` makes it a file operation. Returns whether it was sent.
 function Tree:request(method, params, callback, done)
+  -- One that was asked for before, as by a question still open, would move files away from the
+  -- names being edited.
+  if done and self.names and method ~= "rename_all" then
+    self:notify(("no %s while the names are edited"):format(method), vim.log.levels.WARN)
+    return false
+  end
   local client = self.client
   if not client or client.dead then
     local err
@@ -81,11 +88,13 @@ function Tree:request(method, params, callback, done)
       end
     end)
     if not client then
-      return self:notify(err)
+      self:notify(err)
+      return false
     end
     self.client = client
   end
   client:request(method, params, callback, done)
+  return true
 end
 
 -- Runs a file operation. `done` is called when it has finished, with how it went.
