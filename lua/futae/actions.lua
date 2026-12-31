@@ -66,8 +66,10 @@ function M.create(tree)
     dir = row.open and row.path or vim.fs.dirname(row.path)
   end
   local shown = vim.fn.fnamemodify(dir, ":t")
+  local moves = tree.moves
   vim.ui.input({ prompt = ("Create in %s (end with / for a directory): "):format(shown) }, function(name)
-    if name and name ~= "" then
+    -- The answer can come after a rename moved something else to `dir`.
+    if name and name ~= "" and tree:is_current(moves) then
       tree:operate("create", { dir = dir, name = name })
     end
   end)
@@ -78,8 +80,10 @@ function M.rename(tree)
   if not row then
     return
   end
+  local moves = tree.moves
   vim.ui.input({ prompt = "Rename to: ", default = row.name }, function(name)
-    if name and name ~= "" and name ~= row.name then
+    -- The answer can come after a rename moved something else to `row.path`.
+    if name and name ~= "" and name ~= row.name and tree:is_current(moves) then
       tree:operate("rename", { from = row.path, name = name })
     end
   end)
@@ -176,6 +180,30 @@ end
 
 function M.help(tree)
   tree:help()
+end
+
+-- What these do to a file goes by the row it is on.
+for _, name in ipairs({
+  "open",
+  "split",
+  "vsplit",
+  "tab",
+  "root_here",
+  "create",
+  "rename",
+  "trash",
+  "copy",
+  "cut",
+  "paste",
+  "mark",
+  "system_open",
+}) do
+  local action = M[name]
+  M[name] = function(tree)
+    if tree:is_current() then
+      action(tree)
+    end
+  end
 end
 
 return M

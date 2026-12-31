@@ -28,6 +28,8 @@ local function fill(tree, names)
   local buf = names.buf
   -- Undo must not go back to the empty buffer.
   vim.bo[buf].undolevels = -1
+  -- `:e!` once more before it is back to the tree.
+  vim.bo[buf].modifiable = true
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, names.shown)
   vim.bo[buf].undolevels = vim.go.undolevels
   vim.bo[buf].modified = false
@@ -37,6 +39,8 @@ end
 -- Shows the tree again, at `reveal`.
 local function leave(tree, reveal)
   local buf = tree.names.buf
+  -- They may still be written.
+  tree.renaming = tree.names
   tree.names = nil
   vim.bo[buf].modified = false
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
@@ -174,7 +178,10 @@ end
 
 local function reload(tree, names)
   fill(tree, names)
-  if writing(names) and names.writing.dead then
+  if writing(names) then
+    -- These are the names from before. Left here, they would be written as new ones once the
+    -- renames are done, so it is back to the tree, which is read again then.
+    vim.bo[names.buf].modifiable = false
     -- Not from within the autocommand that reads the buffer, which goes away.
     vim.schedule(function()
       if tree.names == names then
@@ -208,10 +215,8 @@ function M.start(tree)
   if tree.client and not tree.client.dead and tree.client:busy() then
     return tree:notify("a file operation is still running; R when it is done", vim.log.levels.WARN)
   end
-  -- Nor is what was moved, until the tree has been read again.
-  if tree.unread then
-    tree:refresh()
-    return tree:notify("the tree is being read again; R when it is shown", vim.log.levels.WARN)
+  if not tree:is_current() then
+    return
   end
   local cursor = vim.api.nvim_win_get_cursor(win)
   local buf = vim.api.nvim_create_buf(false, false)

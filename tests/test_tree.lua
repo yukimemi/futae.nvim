@@ -450,6 +450,96 @@ T["edits made while names are written stay"] = function()
   eq(messages, {})
 end
 
+T["taking changes back while names are written goes back to the tree"] = function()
+  local function write_and_reload(names)
+    edit(names)
+    -- Goes on before futae answers, as after waiting for long.
+    local original = vim.wait
+    vim.wait = function()
+      return false
+    end
+    vim.cmd.write()
+    vim.wait = original
+    vim.cmd("edit!")
+  end
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  write_and_reload({ "dir", "b.txt", "x.txt" })
+  wait_for({ "▸ dir", "  b.txt", "  x.txt" })
+  eq({ vim.bo.filetype, vim.fn.readfile(root .. "/b.txt") }, { "futae", { "a.txt" } })
+  eq(messages, {})
+
+  -- Also if something could not be renamed.
+  vim.fn.delete(root .. "/b.txt")
+  write_and_reload({ "dir", "y.txt", "z.txt" })
+  wait_for({ "▸ dir", "  z.txt" })
+  eq({ vim.bo.filetype, #messages }, { "futae", 1 })
+end
+
+T["files are left alone until the tree is read again after a rename"] = function()
+  local start, client = require("futae.client").start, nil
+  require("futae.client").start = function(...)
+    client = start(...)
+    return client
+  end
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  require("futae.client").start = start
+  local inputs, input, pending = 0, vim.ui.input, nil
+  vim.ui.input = function(_, callback)
+    inputs = inputs + 1
+    pending = callback
+  end
+  -- A question left open before, to be answered while the rows are from before.
+  press("Gkcw")
+  edit({ "dir", "b.txt", "a.txt" })
+  -- Answers are held back, as if they took long.
+  local held, request = {}, client.request
+  client.request = function(self, method, params, callback, done)
+    local function hold(answer)
+      return answer
+        and function(...)
+          local args = { ... }
+          held[#held + 1] = function()
+            answer(unpack(args))
+          end
+        end
+    end
+    request(self, method, params, method == "tree" and hold(callback) or callback, hold(done))
+  end
+  local original = vim.wait
+  vim.wait = function()
+    return false
+  end
+  vim.cmd.write()
+  vim.wait = original
+  vim.cmd("edit!")
+  vim.cmd("edit!")
+  eq(vim.bo.modifiable, false)
+  -- The rows are still those from before.
+  vim.wait(5000, function()
+    return vim.bo.filetype == "futae" and #held >= 3
+  end, 10)
+  eq(lines(), CLOSED)
+  for _, key in ipairs({ "cw", "a", "yy", "R", "<CR>" }) do
+    press("Gk" .. key)
+  end
+  pending("x.txt")
+  eq({ inputs, #messages, vim.bo.filetype }, { 1, 6, "futae" })
+
+  client.request = request
+  while #held > 0 do
+    table.remove(held, 1)()
+  end
+  vim.wait(300)
+  -- Nor once the tree is read again, as the name was asked for a file that has moved.
+  pending("x.txt")
+  eq(#messages, 7)
+  press("Gkcw")
+  vim.ui.input = input
+  eq({ inputs, vim.fn.readfile(root .. "/a.txt"), vim.fn.filereadable(root .. "/x.txt") }, { 2, { "b.txt" }, 0 })
+end
+
 T["lines deleted while names are written are not lost"] = function()
   futae.open({ dir = root })
   wait_for(CLOSED)
@@ -477,6 +567,7 @@ T["a swap that futae did without saying so is not undone by writing again"] = fu
   futae.open({ dir = root })
   wait_for(CLOSED)
   require("futae.client").start = start
+  press("Gkdd")
   edit({ "dir", "b.txt", "a.txt" })
   local original = vim.wait
   vim.wait = function()
@@ -504,6 +595,12 @@ T["a swap that futae did without saying so is not undone by writing again"] = fu
   vim.cmd("edit!")
   wait_for(CLOSED)
   eq(vim.fn.readfile(root .. "/a.txt"), { "b.txt" })
+  -- What was cut may be the other file now.
+  press("ggp")
+  vim.wait(300)
+  press("ggp")
+  eq(messages[#messages], "futae: nothing to paste")
+  eq(vim.fn.readdir(root), { "a.txt", "b.txt", "dir" })
 end
 
 T["writing again while names are written doesn't swap them back"] = function()

@@ -43,6 +43,8 @@ function Tree.new(opts)
     hidden = false,
     confirm_trash = true,
     asked = 0,
+    -- Counts what was moved, so that a question answered later can tell.
+    moves = 0,
   }, Tree)
 end
 
@@ -97,6 +99,35 @@ function Tree:request(method, params, callback, done)
   return true
 end
 
+-- Whether the rows are where things are, or will be again in a moment. Between a rename and the
+-- tree being read again, the path of a row can be that of another file. `since` is `moves` when
+-- the paths in hand were taken, as by a question asked then.
+function Tree:is_current(since)
+  local client = self.renaming and self.renaming.writing
+  if client and not client.dead then
+    self:notify("still renaming; try again when it is done", vim.log.levels.WARN)
+    return false
+  end
+  if client then
+    -- It exited without saying what it renamed, so what was marked or cut can be another file now.
+    self.renaming = nil
+    self.unread = self.asked + 1
+    self.moves = self.moves + 1
+    self.marks = {}
+    self.register = nil
+  end
+  if self.unread then
+    self:refresh()
+    self:notify("the tree is being read again; try again when it is shown", vim.log.levels.WARN)
+    return false
+  end
+  if since and since ~= self.moves then
+    self:notify("files were moved meanwhile; nothing done", vim.log.levels.WARN)
+    return false
+  end
+  return true
+end
+
 -- Runs a file operation. `done` is called when it has finished, with how it went.
 function Tree:operate(method, params, done)
   self:request(method, params, function(err, result)
@@ -109,6 +140,7 @@ function Tree:operate(method, params, done)
 end
 
 function Tree:transfer(mode, paths, dest, conflict)
+  local moves = self.moves
   local params = { mode = mode, sources = paths, dest = dest, conflict = conflict }
   self:request("transfer", params, function(err, result)
     if err then
@@ -128,7 +160,8 @@ function Tree:transfer(mode, paths, dest, conflict)
           return answer[2]
         end,
       }, function(answer)
-        if answer then
+        -- The answer can come after a rename moved something else to `dest`.
+        if answer and self:is_current(moves) then
           self:transfer(mode, paths, dest, answer[1])
         end
       end)
@@ -652,6 +685,7 @@ function Tree:moved(moved)
     return
   end
   moved = normalized(moved)
+  self.moves = self.moves + 1
   local function follow_all(paths)
     local new = {}
     for path, value in pairs(paths) do
