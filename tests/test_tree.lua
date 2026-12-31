@@ -450,11 +450,11 @@ T["edits made while names are written stay"] = function()
   eq(messages, {})
 end
 
-T["taking changes back while names are written doesn't bring the old names back"] = function()
-  local original = vim.wait
-  -- Goes on before futae answers, as after waiting for long.
+T["taking changes back while names are written goes back to the tree"] = function()
   local function write_and_reload(names)
     edit(names)
+    -- Goes on before futae answers, as after waiting for long.
+    local original = vim.wait
     vim.wait = function()
       return false
     end
@@ -466,84 +466,14 @@ T["taking changes back while names are written doesn't bring the old names back"
   wait_for(CLOSED)
   write_and_reload({ "dir", "b.txt", "x.txt" })
   wait_for({ "▸ dir", "  b.txt", "  x.txt" })
-  eq(vim.fn.readfile(root .. "/b.txt"), { "a.txt" })
-
-  -- What is edited after that is still there to be written, and only that.
-  write_and_reload({ "dir", "y.txt", "x.txt" })
-  vim.api.nvim_buf_set_lines(0, 2, 3, false, { "z.txt" })
-  vim.wait(5000, function()
-    return vim.uv.fs_stat(root .. "/y.txt") ~= nil and not futae.busy()
-  end, 10)
-  vim.wait(50)
-  eq({ vim.bo.filetype, lines(), vim.bo.modified }, { "futae-names", { "dir", "y.txt", "z.txt" }, true })
-  vim.cmd.write()
-  wait_for({ "▸ dir", "  y.txt", "  z.txt" })
+  eq({ vim.bo.filetype, vim.fn.readfile(root .. "/b.txt") }, { "futae", { "a.txt" } })
   eq(messages, {})
-end
 
-T["names taken back while they are written are not renamed back by what is edited later"] = function()
-  local original = vim.wait
-  local function write_and_reload(names)
-    edit(names)
-    vim.wait = function()
-      return false
-    end
-    vim.cmd.write()
-    vim.wait = original
-    vim.cmd("edit!")
-  end
-  local function done(name)
-    vim.wait(5000, function()
-      return vim.uv.fs_stat(root .. "/" .. name) ~= nil and not futae.busy()
-    end, 10)
-    vim.wait(50)
-  end
-  futae.open({ dir = root })
-  wait_for(CLOSED)
-
-  -- A line deleted and put back.
-  write_and_reload({ "dir", "x.txt", "b.txt" })
-  vim.api.nvim_buf_set_lines(0, 2, 3, false, {})
-  done("x.txt")
-  eq({ vim.bo.filetype, lines() }, { "futae-names", { "dir", "x.txt" } })
-  vim.api.nvim_buf_set_lines(0, 2, 2, false, { "b.txt" })
-  vim.cmd.write()
-  wait_for({ "▸ dir", "  b.txt", "  x.txt" })
-  eq(vim.uv.fs_stat(root .. "/a.txt"), nil)
-
-  -- An edit undone.
-  write_and_reload({ "dir", "b.txt", "y.txt" })
-  press("2Gcwz<Esc>")
-  done("y.txt")
-  eq(lines(), { "dir", "z.txt", "y.txt" })
-  press("u")
-  eq(lines(), { "dir", "b.txt", "y.txt" })
-  vim.cmd.write()
-  wait_for({ "▸ dir", "  b.txt", "  y.txt" })
-  eq(messages, {})
-end
-
-T["names taken back while they are written are not written again if they couldn't be renamed"] = function()
-  futae.open({ dir = root })
-  wait_for(CLOSED)
-  edit({ "dir", "x.txt", "y.txt" })
-  vim.fn.delete(root .. "/a.txt")
-  local original = vim.wait
-  vim.wait = function()
-    return false
-  end
-  vim.cmd.write()
-  vim.wait = original
-  vim.cmd("edit!")
-  vim.wait(5000, function()
-    return #messages > 0 and not futae.busy()
-  end, 10)
-  vim.wait(50)
-  eq(#messages, 1)
-  -- Nothing is left to be written.
-  wait_for({ "▸ dir", "  y.txt" })
-  eq(vim.uv.fs_stat(root .. "/x.txt"), nil)
-  eq(#messages, 1)
+  -- Also if something could not be renamed.
+  vim.fn.delete(root .. "/b.txt")
+  write_and_reload({ "dir", "y.txt", "z.txt" })
+  wait_for({ "▸ dir", "  z.txt" })
+  eq({ vim.bo.filetype, #messages }, { "futae", 1 })
 end
 
 T["lines deleted while names are written are not lost"] = function()
