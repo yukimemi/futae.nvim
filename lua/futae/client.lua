@@ -71,9 +71,11 @@ function Client:request(method, params, callback, done)
   end
   self.id = self.id + 1
   local id = self.id
+  -- It is running from when it is asked for, as its reply can still say it was queued.
+  self.jobs[id] = done
   self.replies[id] = function(err, result)
-    if done and not err and result.queued then
-      self.jobs[id] = done
+    if err or not result.queued then
+      self.jobs[id] = nil
     end
     callback(err, result)
   end
@@ -82,7 +84,9 @@ function Client:request(method, params, callback, done)
 end
 
 function Client:busy()
-  return next(self.jobs) ~= nil
+  return next(self.jobs) ~= nil or vim.iter(self.waiting):any(function(request)
+    return request[4] ~= nil
+  end)
 end
 
 -- Ends the input, which makes futae cancel what is running and clean up after it.

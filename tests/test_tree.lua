@@ -503,6 +503,49 @@ T["writing again while names are written doesn't swap them back"] = function()
   eq(vim.fn.readfile(root .. "/a.txt"), { "b.txt" })
 end
 
+T["written names keep a buffer that was changed as it was left"] = function()
+  vim.cmd.edit(vim.fn.fnameescape(root .. "/a.txt"))
+  local buf = vim.api.nvim_get_current_buf()
+  vim.cmd.edit(vim.fn.fnameescape(root .. "/new.txt"))
+  local taken = vim.api.nvim_get_current_buf()
+  local shown = vim.api.nvim_get_current_win()
+  vim.bo[taken].bufhidden = "wipe"
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  vim.api.nvim_create_autocmd("BufLeave", {
+    buffer = taken,
+    once = true,
+    callback = function()
+      vim.api.nvim_buf_set_lines(taken, 0, -1, false, { "unsaved" })
+    end,
+  })
+  edit({ "dir", "new.txt", "b.txt" })
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  b.txt", "  new.txt" })
+  eq(#messages, 1)
+  eq(vim.api.nvim_buf_get_lines(taken, 0, -1, false), { "unsaved" })
+  eq(vim.api.nvim_win_get_buf(shown), taken)
+  eq(vim.fs.normalize(vim.api.nvim_buf_get_name(buf)), root .. "/a.txt")
+end
+
+T["names are not edited while a file operation runs"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "b.txt", "a.txt" })
+  vim.cmd.write()
+  wait_for(CLOSED)
+  eq(vim.fn.readfile(root .. "/a.txt"), { "b.txt" })
+  -- The names would still be those from before the undo.
+  press("uR")
+  eq({ vim.bo.filetype, #messages }, { "futae", 1 })
+  wait_for(CLOSED)
+  eq(vim.fn.readfile(root .. "/a.txt"), { "a.txt" })
+  edit({ "dir", "x.txt", "b.txt" })
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  b.txt", "  x.txt" })
+  eq(vim.fn.readfile(root .. "/x.txt"), { "a.txt" })
+end
+
 T["names that look like variables count as written"] = function()
   vim.env.FUTAE_TEST_VAR = "elsewhere"
   futae.open({ dir = root })

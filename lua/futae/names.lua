@@ -195,6 +195,10 @@ function M.start(tree)
   if tree.names or not win or #tree.rows == 0 then
     return
   end
+  -- What it moves would not be where the names say.
+  if tree.client and not tree.client.dead and tree.client:busy() then
+    return tree:notify("a file operation is still running; R when it is done", vim.log.levels.WARN)
+  end
   local cursor = vim.api.nvim_win_get_cursor(win)
   local buf = vim.api.nvim_create_buf(false, false)
   local names = { buf = buf, rows = tree.rows, shown = {} }
@@ -213,6 +217,8 @@ function M.start(tree)
   local function on(event, callback)
     vim.api.nvim_create_autocmd(event, {
       buffer = buf,
+      -- Writing waits for the renames, and buffers that follow them must see their autocommands.
+      nested = true,
       callback = function()
         callback(tree, names)
       end,
