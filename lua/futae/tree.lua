@@ -540,7 +540,8 @@ function Tree:edit(path, command)
     return self:open_file(path, command, tree_win)
   end
   local ok, err = pcall(self.open_file, self, path, command, nil)
-  -- An autocommand can fail with the file open.
+  -- With an error the file can be open all the same, as when an autocommand fails after it was
+  -- read. If reading it failed, its window is there for `:e`, as after `:edit` without the tree.
   if ok or key(vim.api.nvim_buf_get_name(0)) == key(path) then
     self.float = true
     vim.api.nvim_win_close(tree_win, false)
