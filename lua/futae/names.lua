@@ -80,9 +80,18 @@ local function keep(tree, names, asked, lines, moved)
   decorate(tree, names)
 end
 
+-- The client the names were written to, unless it exited before they could be sent to it.
+local function writing(names)
+  local client = names.writing
+  if client and client.dead and not client.ready then
+    names.writing = nil
+  end
+  return names.writing
+end
+
 local function save(tree, names)
   local buf = names.buf
-  if names.writing then
+  if writing(names) then
     if not names.writing.dead then
       -- The same again would undo a swap.
       return tree:notify("still renaming; write again when it is done", vim.log.levels.WARN)
@@ -165,7 +174,7 @@ end
 
 local function reload(tree, names)
   fill(tree, names)
-  if names.writing and names.writing.dead then
+  if writing(names) and names.writing.dead then
     -- Not from within the autocommand that reads the buffer, which goes away.
     vim.schedule(function()
       if tree.names == names then

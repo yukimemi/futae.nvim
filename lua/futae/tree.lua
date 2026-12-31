@@ -595,6 +595,19 @@ local function move_buffers(tree, moved)
       moving[buf] = new ~= old and new or nil
     end
   end
+  -- Names that are different files can be the same buffer name, as with 'fileignorecase'. Only one
+  -- buffer can have it.
+  local claimed = {}
+  for buf, new in pairs(moving) do
+    local other = claimed[key(new)]
+    if other then
+      moving[buf] = nil
+      local message = "%s and %s are one buffer name here, so the buffer of %s keeps its old name"
+      tree:notify(message:format(moving[other], new, vim.api.nvim_buf_get_name(buf)), vim.log.levels.WARN)
+    else
+      claimed[key(new)] = buf
+    end
+  end
   -- One that stays can be in the way of others.
   local again = true
   while again do

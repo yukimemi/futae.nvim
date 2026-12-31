@@ -587,6 +587,56 @@ T["names can be written after futae could not be started"] = function()
   wait_for({ "▸ dir", "  b.txt", "  x.txt" })
 end
 
+T["names can be written after futae exited before it could be asked"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "x.txt", "b.txt" })
+  futae.stop()
+  vim.wait(200)
+  local client = require("futae.client")
+  local start = client.start
+  client.start = function(opts, ...)
+    -- Exits without answering hello.
+    return start(vim.tbl_extend("force", opts, { bin = vim.v.progpath }), ...)
+  end
+  vim.cmd.write()
+  client.start = start
+  vim.wait(5000, function()
+    return #messages > 0
+  end, 10)
+  eq({ #messages, vim.bo.modified }, { 1, true })
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  b.txt", "  x.txt" })
+end
+
+T["names that are one buffer name rename their files"] = function()
+  if vim.uv.fs_stat(root .. "/A.TXT") then
+    MiniTest.skip("names differing in case are one file here")
+  end
+  local fileignorecase = vim.o.fileignorecase
+  vim.o.fileignorecase = true
+  local bufs = {}
+  for _, name in ipairs({ "a.txt", "b.txt" }) do
+    vim.cmd.edit(vim.fn.fnameescape(root .. "/" .. name))
+    bufs[#bufs + 1] = vim.api.nvim_get_current_buf()
+  end
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "x.txt", "X.txt" })
+  vim.cmd.write()
+  vim.wait(5000, function()
+    return vim.bo.filetype == "futae" and not futae.busy()
+  end, 10)
+  vim.o.fileignorecase = fileignorecase
+  eq({ vim.bo.filetype, #messages }, { "futae", 1 })
+  eq({ vim.uv.fs_stat(root .. "/x.txt") ~= nil, vim.uv.fs_stat(root .. "/X.txt") ~= nil }, { true, true })
+  -- One of them follows its file.
+  local names = vim.tbl_map(function(buf)
+    return vim.fs.basename(vim.api.nvim_buf_get_name(buf))
+  end, bufs)
+  eq(vim.tbl_contains({ "x.txt|b.txt", "a.txt|X.txt" }, table.concat(names, "|")), true)
+end
+
 T["names are not edited before the tree is read again"] = function()
   local start, client = require("futae.client").start, nil
   require("futae.client").start = function(...)
