@@ -40,9 +40,6 @@ function Tree.new(opts)
     rows = {},
     open = {},
     marks = {},
-    -- With futae before 0.9.0, which doesn't say what moved: what was renamed and can be undone,
-    -- the latest last.
-    renames = {},
     hidden = false,
     confirm_trash = true,
     asked = 0,
@@ -60,8 +57,7 @@ function Tree:request(method, params, callback, done)
     client, err = require("futae.client").start(self.opts, {
       finished = function(report)
         self.progress = nil
-        -- futae before 0.9.0 doesn't say what moved.
-        self:moved(report.moved or {})
+        self:moved(report.moved)
         for _, message in ipairs(report.errors) do
           self:notify(message)
         end
@@ -75,8 +71,6 @@ function Tree:request(method, params, callback, done)
         self:notify(message)
       end,
     }, function(hello)
-      -- Of the futae now running, which can have been updated since the last one.
-      self.version = hello.version
       if not self.greeted then
         self.greeted = true
         self.hidden = hello.hidden

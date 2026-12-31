@@ -4,7 +4,7 @@ local Client = {}
 Client.__index = Client
 
 local PROTOCOL = 1
-local OLDEST = "0.7.0"
+local OLDEST = "0.9.0"
 
 -- Splits chunks, which can end anywhere, into lines.
 local function lines(emit)
@@ -142,6 +142,9 @@ function M.start(opts, on, ready)
   end
   self.process = process
   self:request("hello", {}, function(err, hello)
+    if not err and vim.version.lt(hello.version, OLDEST) then
+      err = ("futae %s or later is needed, but this is %s; futae --self-update"):format(OLDEST, hello.version)
+    end
     if err or hello.protocol ~= PROTOCOL then
       self:_fail(err or "this version of futae doesn't go with this version of futae.nvim")
       return self:_close()

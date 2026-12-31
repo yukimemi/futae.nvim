@@ -4,9 +4,6 @@ local M = {}
 
 local ns = vim.api.nvim_create_namespace("futae-names")
 
--- The futae that renames many at once, and reports what moved.
-local RENAME_ALL = "0.9.0"
-
 -- What is around the names is only drawn, so that it can't be edited. It belongs to the lines by
 -- their position, as the names themselves do.
 local function decorate(tree, names)
@@ -92,14 +89,7 @@ local function save(tree, names)
     end
     -- It exited without saying what it renamed, so the names are no longer known to be where they
     -- were: written again, a swap that was done would be undone.
-    names.writing = nil
-    tree:notify("futae exited while renaming; see what was renamed and edit the names again")
-    -- Not from within the autocommand that writes the buffer, which goes away.
-    return vim.schedule(function()
-      if tree.names == names then
-        leave(tree, nil)
-      end
-    end)
+    return tree:notify("futae exited while renaming, so these names can't be written; :e! goes back to the tree")
   end
   local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
   if #lines ~= #names.rows then
@@ -173,6 +163,18 @@ local function save(tree, names)
   end
 end
 
+local function reload(tree, names)
+  fill(tree, names)
+  if names.writing and names.writing.dead then
+    -- Not from within the autocommand that reads the buffer, which goes away.
+    vim.schedule(function()
+      if tree.names == names then
+        leave(tree, nil)
+      end
+    end)
+  end
+end
+
 -- Goes back to the tree. False if there are changes that would be lost.
 function M.stop(tree)
   local names = tree.names
@@ -192,10 +194,6 @@ function M.start(tree)
   local win = tree:window()
   if tree.names or not win or #tree.rows == 0 then
     return
-  end
-  if tree.version and vim.version.lt(tree.version, RENAME_ALL) then
-    local message = "editing the names needs futae %s or later, but this is %s"
-    return tree:notify(message:format(RENAME_ALL, tree.version))
   end
   local cursor = vim.api.nvim_win_get_cursor(win)
   local buf = vim.api.nvim_create_buf(false, false)
@@ -221,7 +219,7 @@ function M.start(tree)
     })
   end
   on("BufWriteCmd", save)
-  on("BufReadCmd", fill)
+  on("BufReadCmd", reload)
   on({ "TextChanged", "InsertLeave" }, decorate)
   on("BufWipeout", function()
     if tree.names == names then
