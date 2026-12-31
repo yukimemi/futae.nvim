@@ -450,6 +450,37 @@ T["edits made while names are written stay"] = function()
   eq(messages, {})
 end
 
+T["taking changes back while names are written doesn't bring the old names back"] = function()
+  local original = vim.wait
+  -- Goes on before futae answers, as after waiting for long.
+  local function write_and_reload(names)
+    edit(names)
+    vim.wait = function()
+      return false
+    end
+    vim.cmd.write()
+    vim.wait = original
+    vim.cmd("edit!")
+  end
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  write_and_reload({ "dir", "b.txt", "x.txt" })
+  wait_for({ "▸ dir", "  b.txt", "  x.txt" })
+  eq(vim.fn.readfile(root .. "/b.txt"), { "a.txt" })
+
+  -- What is edited after that is still there to be written, and only that.
+  write_and_reload({ "dir", "y.txt", "x.txt" })
+  vim.api.nvim_buf_set_lines(0, 2, 3, false, { "z.txt" })
+  vim.wait(5000, function()
+    return vim.uv.fs_stat(root .. "/y.txt") ~= nil and not futae.busy()
+  end, 10)
+  vim.wait(50)
+  eq({ vim.bo.filetype, lines(), vim.bo.modified }, { "futae-names", { "dir", "y.txt", "z.txt" }, true })
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  y.txt", "  z.txt" })
+  eq(messages, {})
+end
+
 T["lines deleted while names are written are not lost"] = function()
   futae.open({ dir = root })
   wait_for(CLOSED)
