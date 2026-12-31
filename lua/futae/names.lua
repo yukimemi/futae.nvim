@@ -46,19 +46,19 @@ local function leave(tree, reveal)
   tree:refresh(reveal)
 end
 
--- After some of the names could not be renamed: those that were are written, and the others
--- stay edited, to be corrected and written again.
+-- After `lines` were written: the names that were renamed count as written. Those that could not
+-- be, and what was edited since, stay, to be written again. `moved` is nil if nothing had to move.
 local function keep(tree, names, asked, lines, moved)
   if tree.names ~= names then
     return
   end
   for ix, row in ipairs(names.rows) do
-    if row.path then
+    if row.path and moved then
       names.rows[ix] = vim.tbl_extend("force", row, { path = tree:followed(row.path, moved) })
     end
   end
   for _, ix in ipairs(asked) do
-    if vim.fs.basename(vim.fs.normalize(names.rows[ix].path)) == lines[ix] then
+    if not moved or vim.fs.basename(vim.fs.normalize(names.rows[ix].path)) == lines[ix] then
       names.shown[ix] = lines[ix]
     end
   end
@@ -90,25 +90,25 @@ local function save(tree, names)
   local current = tree:current()
   local at = current and current.path
 
-  -- `failed` is the error that renamed nothing; `kept` that not all were renamed, which futae has
-  -- already said.
-  local finished, failed, kept, waiting = false, nil, false, true
+  -- `failed` is the error that renamed nothing. Names that could not be renamed futae has already
+  -- reported; they leave the buffer modified, as do edits made after writing.
+  local finished, failed, waiting = false, nil, true
   local function settle()
     if failed then
       return tree:notify(failed)
     end
-    if kept or tree.names ~= names then
+    if vim.bo[buf].modified or tree.names ~= names then
       return
     end
-    vim.bo[buf].modified = false
     -- Not from within the autocommand that writes the buffer, which goes away.
     vim.schedule(function()
-      if tree.names == names then
+      if tree.names == names and not vim.bo[buf].modified then
         leave(tree, at)
       end
     end)
   end
   if #renames == 0 then
+    vim.bo[buf].modified = false
     return settle()
   end
   local function finish()
@@ -122,14 +122,12 @@ local function save(tree, names)
       failed = err
       finish()
     elseif not result.queued then
+      keep(tree, names, asked, lines, nil)
       finish()
     end
   end, function(report)
     at = at and tree:followed(at, report.moved)
-    if report.done < report.total or report.cancelled then
-      kept = true
-      keep(tree, names, asked, lines, report.moved)
-    end
+    keep(tree, names, asked, lines, report.moved)
     tree:refresh(at)
     finish()
   end)

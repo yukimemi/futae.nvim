@@ -409,6 +409,28 @@ T["names that could not be renamed stay, to be written again"] = function()
   eq(#messages, 1)
 end
 
+T["edits made while names are written stay"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "x.txt", "b.txt" })
+  -- futae answers only after writing has stopped waiting for it.
+  local original = vim.wait
+  vim.wait = function()
+    return false
+  end
+  vim.cmd.write()
+  vim.wait = original
+  vim.api.nvim_buf_set_lines(0, 1, 2, false, { "y.txt" })
+  vim.wait(5000, function()
+    return vim.uv.fs_stat(root .. "/x.txt") ~= nil and not futae.busy()
+  end, 10)
+  vim.wait(50)
+  eq({ vim.bo.filetype, lines(), vim.bo.modified }, { "futae-names", { "dir", "y.txt", "b.txt" }, true })
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  b.txt", "  y.txt" })
+  eq(messages, {})
+end
+
 T["names can be written and closed at once"] = function()
   futae.open({ dir = root })
   wait_for(CLOSED)
