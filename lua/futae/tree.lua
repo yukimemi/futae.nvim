@@ -539,17 +539,37 @@ function Tree:edit(path, command)
   if not self:is_float(tree_win) then
     return self:open_file(path, command, tree_win)
   end
-  local ok, err = pcall(self.open_file, self, path, command, nil)
-  -- With an error the file can be open all the same, as when an autocommand fails after it was
-  -- read. If reading it failed, its window is there for `:e`, as after `:edit` without the tree.
-  if ok or key(vim.api.nvim_buf_get_name(0)) == key(path) then
+  local selected = key(path)
+  local function shows_file(win)
+    return vim.api.nvim_win_get_config(win).relative == ""
+      and key(vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win))) == selected
+  end
+
+  -- An unrelated window that already showed the file does not make this open succeed.
+  local already_shown = {}
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    if shows_file(win) then
+      already_shown[win] = true
+    end
+  end
+
+  local ok, reused = pcall(self.open_file, self, path, command, nil)
+  -- Autocommands can change focus, throw after opening the file, or replace its buffer.
+  local shown = false
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    if (win == reused or not already_shown[win]) and shows_file(win) then
+      shown = true
+      break
+    end
+  end
+  if shown then
     self.float = true
     vim.api.nvim_win_close(tree_win, false)
   else
     vim.api.nvim_set_current_win(tree_win)
   end
   if not ok then
-    error(err, 0)
+    error(reused, 0)
   end
 end
 
@@ -558,7 +578,8 @@ function Tree:open_file(path, command, beside)
   -- Absolute, since the window it opens in can have another working directory.
   local name = vim.fn.fnameescape(path)
   if command == "tabedit" then
-    return vim.cmd.tabedit(name)
+    vim.cmd.tabedit(name)
+    return
   end
   local function usable(win)
     return win ~= 0
@@ -574,9 +595,10 @@ function Tree:open_file(path, command, beside)
   if target then
     vim.api.nvim_set_current_win(target)
     -- One that is there already would be read again, which fails if it was changed.
-    if command ~= "edit" or key(vim.api.nvim_buf_get_name(0)) ~= key(path) then
-      vim.cmd({ cmd = command, args = { name } })
+    if command == "edit" and key(vim.api.nvim_buf_get_name(0)) == key(path) then
+      return vim.api.nvim_get_current_win()
     end
+    vim.cmd({ cmd = command, args = { name } })
   else
     local split = self.opts.side == "left" and "right" or "left"
     if command == "split" and not beside then

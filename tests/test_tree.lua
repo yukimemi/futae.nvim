@@ -174,21 +174,68 @@ T["a floating tree opens files where there is no window for them"] = function()
 end
 
 T["a file that can't be opened leaves the floating tree"] = function()
-  vim.cmd.edit(root .. "/b.txt")
+  vim.cmd.edit(root .. "/a.txt")
+  vim.cmd.split(root .. "/b.txt")
   vim.api.nvim_buf_set_lines(0, 0, -1, false, { "changed" })
-  local hidden = vim.o.hidden
-  vim.o.hidden = false
   futae.open({ dir = root, float = true })
   wait_for(CLOSED)
   local win = vim.api.nvim_get_current_win()
-  pcall(press, "ggj<CR>")
+  press("ggj")
+  local hidden = vim.o.hidden
+  vim.o.hidden = false
+  local opened, err = pcall(vim.fn.maparg("<CR>", "n", false, true).callback)
   vim.o.hidden = hidden
+  eq(opened, false)
+  assert(tostring(err):find("E37", 1, true), tostring(err))
   eq(vim.api.nvim_get_current_win(), win)
-  eq(#vim.api.nvim_tabpage_list_wins(0), 2)
-  -- The one that is open already only needs its window, and keeps its changes.
+  eq(#vim.api.nvim_tabpage_list_wins(0), 3)
+  -- The file in the last-used window only needs its window, and keeps its changes.
   press("G<CR>")
   eq(lines(), { "changed" })
-  eq({ #vim.api.nvim_tabpage_list_wins(0), vim.bo.modified }, { 1, true })
+  eq({ #vim.api.nvim_tabpage_list_wins(0), vim.bo.modified }, { 2, true })
+end
+
+T["a floating tree closes when the file is shown despite an error and a focus change"] = function()
+  vim.cmd.edit(root .. "/b.txt")
+  local other = vim.api.nvim_get_current_win()
+  vim.cmd.new()
+  local destination = vim.api.nvim_get_current_win()
+  futae.open({ dir = root, float = true })
+  wait_for(CLOSED)
+  local tree = vim.api.nvim_get_current_win()
+  vim.api.nvim_create_autocmd("BufReadPost", {
+    pattern = "a.txt",
+    once = true,
+    callback = function()
+      vim.api.nvim_set_current_win(other)
+      error("read hook failed")
+    end,
+  })
+  press("ggj")
+  local opened, err = pcall(vim.fn.maparg("<CR>", "n", false, true).callback)
+  eq(opened, false)
+  assert(tostring(err):find("read hook failed", 1, true), tostring(err))
+  eq(vim.api.nvim_win_is_valid(tree), false)
+  eq(vim.api.nvim_get_current_win(), other)
+  eq(vim.fs.basename(vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(destination))), "a.txt")
+end
+
+T["a floating tree stays when a successful edit leaves another buffer on screen"] = function()
+  vim.cmd.edit(root .. "/b.txt")
+  local destination = vim.api.nvim_get_current_win()
+  futae.open({ dir = root, float = true })
+  wait_for(CLOSED)
+  local tree = vim.api.nvim_get_current_win()
+  vim.api.nvim_create_autocmd("BufEnter", {
+    pattern = "a.txt",
+    once = true,
+    callback = function()
+      vim.cmd("noautocmd enew")
+    end,
+  })
+  press("ggj<CR>")
+  eq(vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(destination)), "")
+  eq(vim.api.nvim_get_current_win(), tree)
 end
 
 T["the tree is either at the side or floating"] = function()
