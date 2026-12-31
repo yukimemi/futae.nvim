@@ -40,6 +40,9 @@ function Tree.new(opts)
     rows = {},
     open = {},
     marks = {},
+    -- With futae before 0.9.0, which doesn't say what moved: what was renamed and can be undone,
+    -- the latest last.
+    renames = {},
     hidden = false,
     confirm_trash = true,
     asked = 0,

@@ -85,10 +85,21 @@ end
 
 local function save(tree, names)
   local buf = names.buf
-  -- A futae that exited without finishing will not finish it.
-  if names.writing and not names.writing.dead then
-    -- The same again would undo a swap.
-    return tree:notify("still renaming; write again when it is done", vim.log.levels.WARN)
+  if names.writing then
+    if not names.writing.dead then
+      -- The same again would undo a swap.
+      return tree:notify("still renaming; write again when it is done", vim.log.levels.WARN)
+    end
+    -- It exited without saying what it renamed, so the names are no longer known to be where they
+    -- were: written again, a swap that was done would be undone.
+    names.writing = nil
+    tree:notify("futae exited while renaming; see what was renamed and edit the names again")
+    -- Not from within the autocommand that writes the buffer, which goes away.
+    return vim.schedule(function()
+      if tree.names == names then
+        leave(tree, nil)
+      end
+    end)
   end
   local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
   if #lines ~= #names.rows then

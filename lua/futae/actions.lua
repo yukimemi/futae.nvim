@@ -80,7 +80,16 @@ function M.rename(tree)
   end
   vim.ui.input({ prompt = "Rename to: ", default = row.name }, function(name)
     if name and name ~= "" and name ~= row.name then
-      tree:operate("rename", { from = row.path, name = name })
+      tree:operate("rename", { from = row.path, name = name }, function(report)
+        -- futae before 0.9.0 doesn't say what moved.
+        if not report.moved and report.done == 1 then
+          local to = vim.fs.joinpath(vim.fs.dirname(row.path), name)
+          tree:moved({ { row.path, to } })
+          table.insert(tree.renames, { label = report.label, from = row.path, to = to })
+          -- Again, with the directories that are open where they are now.
+          tree:refresh()
+        end
+      end)
     end
   end)
 end
@@ -147,7 +156,20 @@ function M.clear(tree)
 end
 
 function M.undo(tree)
-  tree:operate("undo", {})
+  tree:operate("undo", {}, function(report)
+    if report.moved then
+      return
+    end
+    -- futae undoes the last operation first, so of two with the same label the later one is meant.
+    for ix = #tree.renames, 1, -1 do
+      local rename = tree.renames[ix]
+      if report.done > 0 and report.label == "undo: " .. rename.label then
+        table.remove(tree.renames, ix)
+        tree:moved({ { rename.to, rename.from } })
+        return tree:refresh()
+      end
+    end
+  end)
 end
 
 function M.cancel(tree)

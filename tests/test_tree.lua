@@ -449,7 +449,7 @@ T["lines deleted while names are written are not lost"] = function()
   eq({ vim.bo.filetype, lines(), vim.bo.modified }, { "futae-names", { "dir", "x.txt" }, true })
 end
 
-T["names can be written again after futae exited without finishing"] = function()
+T["a swap that futae did without saying so is not undone by writing again"] = function()
   local start, client = require("futae.client").start, nil
   require("futae.client").start = function(...)
     client = start(...)
@@ -458,21 +458,64 @@ T["names can be written again after futae exited without finishing"] = function(
   futae.open({ dir = root })
   wait_for(CLOSED)
   require("futae.client").start = start
-  edit({ "dir", "x.txt", "b.txt" })
+  edit({ "dir", "b.txt", "a.txt" })
   local original = vim.wait
   vim.wait = function()
     return false
   end
-  -- It exits before it has read the renames.
-  client.request = function() end
+  -- It swaps them, but nothing it says about that arrives.
+  local request = client.request
+  client.request = function(self, method, params)
+    request(self, method, params, function() end, function() end)
+  end
   vim.cmd.write()
   vim.wait = original
+  vim.wait(5000, function()
+    local ok, text = pcall(vim.fn.readfile, root .. "/a.txt")
+    return ok and text[1] == "b.txt" and vim.uv.fs_stat(root .. "/b.txt") ~= nil
+  end, 10)
   futae.stop()
   vim.wait(5000, function()
     return client.dead
   end, 10)
   vim.cmd.write()
-  wait_for({ "▸ dir", "  b.txt", "  x.txt" })
+  wait_for(CLOSED)
+  eq(vim.fn.readfile(root .. "/a.txt"), { "b.txt" })
+  eq(#messages, 1)
+end
+
+T["renames move open buffers and directories with a futae that doesn't say what moved"] = function()
+  -- As futae before 0.9.0 reports what finished.
+  local start = require("futae.client").start
+  require("futae.client").start = function(...)
+    local client = start(...)
+    local receive = client._receive
+    client._receive = function(self, line)
+      local message = vim.json.decode(line)
+      message.moved = nil
+      receive(self, vim.json.encode(message))
+    end
+    return client
+  end
+  vim.cmd.edit(vim.fn.fnameescape(root .. "/a.txt"))
+  local buf = vim.api.nvim_get_current_buf()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  require("futae.client").start = start
+  press("ggl")
+  wait_for({ "▾ dir", "  ▸ 資料", "    c.txt", "  a.txt", "  b.txt" })
+  answer("input", "box")
+  press("cw")
+  wait_for({ "▾ box", "  ▸ 資料", "    c.txt", "  a.txt", "  b.txt" })
+  press("gg3j")
+  answer("input", "z.txt")
+  press("cw")
+  wait_for({ "▾ box", "  ▸ 資料", "    c.txt", "  b.txt", "  z.txt" })
+  eq(name_of(buf), "z.txt")
+  press("u")
+  wait_for({ "▾ box", "  ▸ 資料", "    c.txt", "  a.txt", "  b.txt" })
+  eq(name_of(buf), "a.txt")
+  eq(messages, {})
 end
 
 T["writing again while names are written doesn't swap them back"] = function()
