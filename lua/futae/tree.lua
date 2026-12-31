@@ -670,7 +670,11 @@ function Tree:moved(moved)
   self.root = self.root and follow_native(self.root, moved)
   -- The rows are where things were until the tree is read after this.
   self.unread = self.unread or self.asked + 1
-  move_buffers(self, moved)
+  -- Their autocommands can fail; what was moved still has to be read again and reported.
+  local ok, err = pcall(move_buffers, self, moved)
+  if not ok then
+    self:notify("open buffers could not all follow what was moved: " .. tostring(err))
+  end
 end
 
 -- Closes the buffers of files that are gone, unless they have unsaved changes.

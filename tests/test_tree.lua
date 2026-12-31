@@ -409,6 +409,25 @@ T["names that could not be renamed stay, to be written again"] = function()
   eq(#messages, 1)
 end
 
+T["names are written when a followed buffer can't be renamed"] = function()
+  vim.cmd.edit(vim.fn.fnameescape(root .. "/a.txt"))
+  local buf = vim.api.nvim_get_current_buf()
+  vim.api.nvim_create_autocmd("BufFilePre", {
+    buffer = buf,
+    once = true,
+    callback = function()
+      error("refused")
+    end,
+  })
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "x.txt", "b.txt" })
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  b.txt", "  x.txt" })
+  eq(#messages, 1)
+  eq(vim.uv.fs_stat(root .. "/x.txt") ~= nil, true)
+end
+
 T["edits made while names are written stay"] = function()
   futae.open({ dir = root })
   wait_for(CLOSED)
