@@ -25,7 +25,7 @@ RUN mkdir /opt/nvim-web-devicons \
     && curl -fsSL --retry 5 "https://github.com/nvim-tree/nvim-web-devicons/archive/${DEVICONS_REV}.tar.gz" \
         | tar -xz -C /opt/nvim-web-devicons --strip-components=1
 
-ARG FUTAE_VERSION=v0.7.0
+ARG FUTAE_VERSION=v0.9.0
 RUN curl -fsSL --retry 5 "https://github.com/yukimemi/futae/releases/download/${FUTAE_VERSION}/futae-x86_64-unknown-linux-gnu.tar.gz" \
         | tar -xz -C /usr/local/bin futae \
     && futae --version
