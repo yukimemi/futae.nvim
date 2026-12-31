@@ -10,7 +10,7 @@ Neovim only draws the tree and handles the keys. Reading directories, copying, t
 
 ## Install
 
-Neovim 0.11 or later, and [futae](https://github.com/yukimemi/futae) 0.9.0 or later on `PATH`.
+Neovim 0.11 or later, and [futae](https://github.com/yukimemi/futae) 0.7.0 or later on `PATH`. Editing the names with `R`, and open buffers following renamed and moved files, need futae 0.9.0 or later.
 
 Optional: a [Nerd Font](https://www.nerdfonts.com/) for the icons, and [nvim-web-devicons](https://github.com/nvim-tree/nvim-web-devicons) for those of files. Without the plugin only directories have one. Without a Nerd Font, set `icons = false`.
 

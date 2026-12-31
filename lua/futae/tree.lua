@@ -57,7 +57,8 @@ function Tree:request(method, params, callback, done)
     client, err = require("futae.client").start(self.opts, {
       finished = function(report)
         self.progress = nil
-        self:moved(report.moved)
+        -- futae before 0.9.0 doesn't say what moved.
+        self:moved(report.moved or {})
         for _, message in ipairs(report.errors) do
           self:notify(message)
         end
@@ -71,6 +72,8 @@ function Tree:request(method, params, callback, done)
         self:notify(message)
       end,
     }, function(hello)
+      -- Of the futae now running, which can have been updated since the last one.
+      self.version = hello.version
       if not self.greeted then
         self.greeted = true
         self.hidden = hello.hidden

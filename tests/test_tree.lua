@@ -431,6 +431,50 @@ T["edits made while names are written stay"] = function()
   eq(messages, {})
 end
 
+T["lines deleted while names are written are not lost"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "x.txt", "b.txt" })
+  local original = vim.wait
+  vim.wait = function()
+    return false
+  end
+  vim.cmd.write()
+  vim.wait = original
+  vim.api.nvim_buf_set_lines(0, 2, 3, false, {})
+  vim.wait(5000, function()
+    return vim.uv.fs_stat(root .. "/x.txt") ~= nil and not futae.busy()
+  end, 10)
+  vim.wait(50)
+  eq({ vim.bo.filetype, lines(), vim.bo.modified }, { "futae-names", { "dir", "x.txt" }, true })
+end
+
+T["names can be written again after futae exited without finishing"] = function()
+  local start, client = require("futae.client").start, nil
+  require("futae.client").start = function(...)
+    client = start(...)
+    return client
+  end
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  require("futae.client").start = start
+  edit({ "dir", "x.txt", "b.txt" })
+  local original = vim.wait
+  vim.wait = function()
+    return false
+  end
+  -- It exits before it has read the renames.
+  client.request = function() end
+  vim.cmd.write()
+  vim.wait = original
+  futae.stop()
+  vim.wait(5000, function()
+    return client.dead
+  end, 10)
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  b.txt", "  x.txt" })
+end
+
 T["writing again while names are written doesn't swap them back"] = function()
   futae.open({ dir = root })
   wait_for(CLOSED)

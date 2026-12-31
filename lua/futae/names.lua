@@ -4,6 +4,9 @@ local M = {}
 
 local ns = vim.api.nvim_create_namespace("futae-names")
 
+-- The futae that renames many at once, and reports what moved.
+local RENAME_ALL = "0.9.0"
+
 -- What is around the names is only drawn, so that it can't be edited. It belongs to the lines by
 -- their position, as the names themselves do.
 local function decorate(tree, names)
@@ -70,8 +73,10 @@ local function keep(tree, names, asked, lines, moved)
       names.shown[ix] = lines[ix]
     end
   end
-  local modified = false
-  for ix, line in ipairs(vim.api.nvim_buf_get_lines(names.buf, 0, -1, false)) do
+  local now = vim.api.nvim_buf_get_lines(names.buf, 0, -1, false)
+  -- Lines deleted since are a change too.
+  local modified = #now ~= #names.shown
+  for ix, line in ipairs(now) do
     modified = modified or line ~= names.shown[ix]
   end
   vim.bo[names.buf].modified = modified
@@ -80,7 +85,8 @@ end
 
 local function save(tree, names)
   local buf = names.buf
-  if names.writing then
+  -- A futae that exited without finishing will not finish it.
+  if names.writing and not names.writing.dead then
     -- The same again would undo a swap.
     return tree:notify("still renaming; write again when it is done", vim.log.levels.WARN)
   end
@@ -123,10 +129,9 @@ local function save(tree, names)
     vim.bo[buf].modified = false
     return settle()
   end
-  names.writing = true
   local function finish()
     finished = true
-    names.writing = false
+    names.writing = nil
     if not waiting then
       settle()
     end
@@ -145,6 +150,8 @@ local function save(tree, names)
     tree:refresh(at)
     finish()
   end)
+  -- The client the renames went to.
+  names.writing = not finished and tree.client or nil
   -- Until it is known whether the names were renamed, so that `:wq` doesn't quit if they were not.
   vim.wait(5000, function()
     return finished or not tree.client or tree.client.dead
@@ -152,8 +159,6 @@ local function save(tree, names)
   waiting = false
   if finished then
     settle()
-  elseif not tree.client or tree.client.dead then
-    names.writing = false
   end
 end
 
@@ -176,6 +181,10 @@ function M.start(tree)
   local win = tree:window()
   if tree.names or not win or #tree.rows == 0 then
     return
+  end
+  if tree.version and vim.version.lt(tree.version, RENAME_ALL) then
+    local message = "editing the names needs futae %s or later, but this is %s"
+    return tree:notify(message:format(RENAME_ALL, tree.version))
   end
   local cursor = vim.api.nvim_win_get_cursor(win)
   local buf = vim.api.nvim_create_buf(false, false)
