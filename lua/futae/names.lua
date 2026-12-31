@@ -72,6 +72,13 @@ local function keep(tree, names, asked, lines, moved)
     end
   end
   local now = vim.api.nvim_buf_get_lines(names.buf, 0, -1, false)
+  -- `:e!` while they were written took back the names that couldn't be renamed too, unless the
+  -- names were edited since.
+  local reloaded = names.reloaded and vim.deep_equal(now, names.reloaded)
+  names.reloaded = nil
+  if reloaded then
+    return fill(tree, names)
+  end
   -- Lines deleted since are a change too.
   local modified = #now ~= #names.shown
   for ix, line in ipairs(now) do
@@ -166,6 +173,7 @@ local function save(tree, names)
   -- The client the renames went to.
   names.writing = sent and not finished and tree.client or nil
   names.written = names.writing and lines or nil
+  names.reloaded = nil
   -- Until it is known whether the names were renamed, so that `:wq` doesn't quit if they were not.
   vim.wait(5000, function()
     return finished or not tree.client or tree.client.dead
@@ -179,8 +187,9 @@ end
 local function reload(tree, names)
   local client = writing(names)
   -- The names being written: brought back as they were before, they would be written as new ones
-  -- when the renames are done. Those that can't be renamed stay to be written again.
+  -- when the renames are done.
   fill(tree, names, client and names.written)
+  names.reloaded = client and names.written or nil
   if client and client.dead then
     -- Not from within the autocommand that reads the buffer, which goes away.
     vim.schedule(function()

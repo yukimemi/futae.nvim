@@ -523,6 +523,29 @@ T["names taken back while they are written are not renamed back by what is edite
   eq(messages, {})
 end
 
+T["names taken back while they are written are not written again if they couldn't be renamed"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "x.txt", "y.txt" })
+  vim.fn.delete(root .. "/a.txt")
+  local original = vim.wait
+  vim.wait = function()
+    return false
+  end
+  vim.cmd.write()
+  vim.wait = original
+  vim.cmd("edit!")
+  vim.wait(5000, function()
+    return #messages > 0 and not futae.busy()
+  end, 10)
+  vim.wait(50)
+  eq(#messages, 1)
+  -- Nothing is left to be written.
+  wait_for({ "▸ dir", "  y.txt" })
+  eq(vim.uv.fs_stat(root .. "/x.txt"), nil)
+  eq(#messages, 1)
+end
+
 T["lines deleted while names are written are not lost"] = function()
   futae.open({ dir = root })
   wait_for(CLOSED)
