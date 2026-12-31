@@ -450,21 +450,24 @@ T["edits made while names are written stay"] = function()
   eq(messages, {})
 end
 
-T["taking changes back while names are written goes back to the tree"] = function()
-  local function write_and_reload(names)
-    edit(names)
-    -- Goes on before futae answers, as after waiting for long.
-    local original = vim.wait
-    vim.wait = function()
-      return false
-    end
-    vim.cmd.write()
-    vim.wait = original
-    vim.cmd("edit!")
+local function write_and_reload(names)
+  edit(names)
+  -- Goes on before futae answers, as after waiting for long.
+  local original = vim.wait
+  vim.wait = function()
+    return false
   end
+  vim.cmd.write()
+  vim.wait = original
+  vim.cmd("edit!")
+end
+
+T["taking changes back while names are written goes back to the tree"] = function()
   futae.open({ dir = root })
   wait_for(CLOSED)
   write_and_reload({ "dir", "b.txt", "x.txt" })
+  -- Not before futae has said what it moved: the rows of the tree would be where things were.
+  eq(vim.bo.filetype, "futae-names")
   wait_for({ "▸ dir", "  b.txt", "  x.txt" })
   eq({ vim.bo.filetype, vim.fn.readfile(root .. "/b.txt") }, { "futae", { "a.txt" } })
   eq(messages, {})
@@ -474,6 +477,19 @@ T["taking changes back while names are written goes back to the tree"] = functio
   write_and_reload({ "dir", "y.txt", "z.txt" })
   wait_for({ "▸ dir", "  z.txt" })
   eq({ vim.bo.filetype, #messages }, { "futae", 1 })
+end
+
+T["names edited after taking changes back while they are written stay"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  write_and_reload({ "dir", "x.txt", "b.txt" })
+  vim.api.nvim_buf_set_lines(0, 2, 3, false, { "later.txt" })
+  vim.wait(5000, function()
+    return vim.uv.fs_stat(root .. "/x.txt") ~= nil and not futae.busy()
+  end, 10)
+  vim.wait(50)
+  eq({ vim.bo.filetype, lines(), vim.bo.modified }, { "futae-names", { "dir", "a.txt", "later.txt" }, true })
+  eq(#messages, 1)
 end
 
 T["lines deleted while names are written are not lost"] = function()
