@@ -491,7 +491,7 @@ end
 -- `path` after `moved`, pairs of old and new paths in the order things were moved.
 local function follow(path, moved)
   for _, move in ipairs(moved) do
-    if path == move.from or vim.startswith(path, move.from .. "/") then
+    if path == move.from or path:sub(1, #move.inside) == move.inside then
       path = move.to .. path:sub(#move.from + 1)
     end
   end
@@ -500,7 +500,8 @@ end
 
 local function normalized(moved)
   return vim.tbl_map(function(move)
-    return { from = normalize(move[1]), to = normalize(move[2]) }
+    local from = normalize(move[1])
+    return { from = from, inside = from .. "/", to = normalize(move[2]) }
   end, moved)
 end
 
@@ -514,9 +515,12 @@ local function follow_native(path, moved)
   return vim.fn.has("win32") == 1 and new:gsub("/", "\\") or new
 end
 
--- Where `path` is after the moves of a report.
-function Tree:followed(path, moved)
-  return follow_native(path, normalized(moved))
+-- Where `paths` are after the moves of a report. What isn't a path stays.
+function Tree:followed(paths, moved)
+  moved = normalized(moved)
+  return vim.tbl_map(function(path)
+    return path and follow_native(path, moved)
+  end, paths)
 end
 
 -- Neovim matches buffer names ignoring case where 'fileignorecase' is set, as on Windows.
@@ -600,7 +604,7 @@ local function move_buffers(tree, moved)
   for buf in pairs(moving) do
     local name = vim.api.nvim_buf_get_name(buf)
     if (wanted[key(name)] or buf) ~= buf then
-      set_buffer_name(buf, ("%s.futae-%d"):format(name, buf))
+      set_buffer_name(buf, ("%s.futae-%d-%d"):format(name, buf, vim.uv.hrtime()))
     end
   end
   for buf, new in pairs(moving) do

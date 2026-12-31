@@ -52,13 +52,21 @@ local function keep(tree, names, asked, lines, moved)
   if tree.names ~= names then
     return
   end
-  for ix, row in ipairs(names.rows) do
-    if row.path and moved then
-      names.rows[ix] = vim.tbl_extend("force", row, { path = tree:followed(row.path, moved) })
+  if moved then
+    local paths = tree:followed(
+      vim.tbl_map(function(row)
+        return row.path or false
+      end, names.rows),
+      moved
+    )
+    for ix, row in ipairs(names.rows) do
+      names.rows[ix] = vim.tbl_extend("force", row, { path = paths[ix] or nil })
     end
   end
   for _, ix in ipairs(asked) do
-    if not moved or vim.fs.basename(vim.fs.normalize(names.rows[ix].path)) == lines[ix] then
+    -- The name can hold a literal $NAME.
+    local path = vim.fs.normalize(names.rows[ix].path, { expand_env = false })
+    if not moved or vim.fs.basename(path) == lines[ix] then
       names.shown[ix] = lines[ix]
     end
   end
@@ -72,6 +80,10 @@ end
 
 local function save(tree, names)
   local buf = names.buf
+  if names.writing then
+    -- The same again would undo a swap.
+    return tree:notify("still renaming; write again when it is done", vim.log.levels.WARN)
+  end
   local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
   if #lines ~= #names.rows then
     local message = "nothing renamed: %d lines for %d files; keep one line per file"
@@ -97,7 +109,7 @@ local function save(tree, names)
     if failed then
       return tree:notify(failed)
     end
-    if vim.bo[buf].modified or tree.names ~= names then
+    if tree.names ~= names or vim.bo[buf].modified then
       return
     end
     -- Not from within the autocommand that writes the buffer, which goes away.
@@ -111,8 +123,10 @@ local function save(tree, names)
     vim.bo[buf].modified = false
     return settle()
   end
+  names.writing = true
   local function finish()
     finished = true
+    names.writing = false
     if not waiting then
       settle()
     end
@@ -126,7 +140,7 @@ local function save(tree, names)
       finish()
     end
   end, function(report)
-    at = at and tree:followed(at, report.moved)
+    at = at and tree:followed({ at }, report.moved)[1]
     keep(tree, names, asked, lines, report.moved)
     tree:refresh(at)
     finish()
@@ -138,6 +152,8 @@ local function save(tree, names)
   waiting = false
   if finished then
     settle()
+  elseif not tree.client or tree.client.dead then
+    names.writing = false
   end
 end
 
@@ -196,8 +212,11 @@ function M.start(tree)
     M.stop(tree)
   end, { buffer = buf, nowait = true, desc = "futae: back to the tree" })
 
-  tree:put(win, buf)
-  vim.wo[win][0].winbar = "%#Title#%<:w renames, <Esc> goes back"
+  -- In all tab pages, as a tree beside it could not be read again.
+  for _, shown in ipairs(vim.fn.win_findbuf(tree.buf)) do
+    tree:put(shown, buf)
+    vim.wo[shown][0].winbar = "%#Title#%<:w renames, <Esc> goes back"
+  end
   vim.bo[buf].filetype = "futae-names"
   vim.api.nvim_win_set_cursor(win, { cursor[1], 0 })
 end

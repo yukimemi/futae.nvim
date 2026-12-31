@@ -431,6 +431,50 @@ T["edits made while names are written stay"] = function()
   eq(messages, {})
 end
 
+T["writing again while names are written doesn't swap them back"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "b.txt", "a.txt" })
+  local original = vim.wait
+  vim.wait = function()
+    return false
+  end
+  vim.cmd.write()
+  vim.cmd.write()
+  vim.wait = original
+  wait_for(CLOSED)
+  eq(#messages, 1)
+  eq(vim.fn.readfile(root .. "/a.txt"), { "b.txt" })
+end
+
+T["names that look like variables count as written"] = function()
+  vim.env.FUTAE_TEST_VAR = "elsewhere"
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "$FUTAE_TEST_VAR", "b.txt" })
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  $FUTAE_TEST_VAR", "  b.txt" })
+  vim.env.FUTAE_TEST_VAR = nil
+  eq(messages, {})
+end
+
+T["names are edited in the trees of all tab pages"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  vim.cmd.tabnew()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "x.txt", "b.txt" })
+  vim.cmd.tabprevious()
+  eq(lines(), { "dir", "x.txt", "b.txt" })
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  b.txt", "  x.txt" })
+  vim.cmd.tabnext()
+  eq({ vim.bo.filetype, lines() }, { "futae", { "▸ dir", "  b.txt", "  x.txt" } })
+  vim.cmd("silent! tabonly!")
+  eq(messages, {})
+end
+
 T["names can be written and closed at once"] = function()
   futae.open({ dir = root })
   wait_for(CLOSED)
