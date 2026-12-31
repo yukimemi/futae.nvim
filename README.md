@@ -4,15 +4,20 @@
 
 A file tree for Neovim, run by [futae](https://github.com/yukimemi/futae).
 
+![futae.nvim: open, rename, copy, trash and undo in the tree](vhs/demo.gif)
+
 Neovim only draws the tree and handles the keys. Reading directories, copying, trashing and undoing happen in a futae process beside it, by the same rules as in futae itself: existing files are never overwritten, copies get their real name only once they are complete, and `u` brings things back.
 
 ## Install
 
 Neovim 0.11 or later, and [futae](https://github.com/yukimemi/futae) 0.8.0 or later on `PATH`.
 
+Optional: a [Nerd Font](https://www.nerdfonts.com/) for the icons, and [nvim-web-devicons](https://github.com/nvim-tree/nvim-web-devicons) for those of files. Without the plugin only directories have one. Without a Nerd Font, set `icons = false`.
+
 With [rvpm](https://github.com/yukimemi/rvpm) (recommended):
 
 ```sh
+rvpm add nvim-tree/nvim-web-devicons # optional
 rvpm add yukimemi/futae.nvim --on-cmd '/^Futae.*$/'
 ```
 
@@ -20,8 +25,12 @@ Or in `config.toml`:
 
 ```toml
 [[plugins]]
+url = "https://github.com/nvim-tree/nvim-web-devicons"
+
+[[plugins]]
 url = "https://github.com/yukimemi/futae.nvim"
 on_cmd = ["/^Futae.*$/"]
+depends = ["nvim-web-devicons"] # optional, as the entry above
 ```
 
 No `setup()` call is required. To change the [defaults](#configure), add `setup` (rvpm 3.48.0 or later), e.g. `setup = { side = "right" }`.
@@ -38,6 +47,7 @@ Or with [lazy.nvim](https://github.com/folke/lazy.nvim):
 ```lua
 {
   "yukimemi/futae.nvim",
+  dependencies = { "nvim-tree/nvim-web-devicons" }, -- optional
   opts = {},
   cmd = { "Futae", "FutaeToggle", "FutaeResume" },
   keys = {
@@ -104,6 +114,8 @@ The tests need [mini.nvim](https://github.com/echasnovski/mini.nvim) in `deps/mi
 ```sh
 FUTAE_BIN=/path/to/futae nvim -u NONE -l scripts/run_tests.lua tests/test_tree.lua
 ```
+
+The GIF above is recorded with `bash vhs/regen.sh`, which needs Docker, or by the **Regenerate demo GIF** workflow. Run on `main`, that opens a pull request with the new one.
 
 ## License
 
