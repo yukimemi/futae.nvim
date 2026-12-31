@@ -10,7 +10,7 @@ Neovim only draws the tree and handles the keys. Reading directories, copying, t
 
 ## Install
 
-Neovim 0.11 or later, and [futae](https://github.com/yukimemi/futae) 0.8.0 or later on `PATH`.
+Neovim 0.11 or later, and [futae](https://github.com/yukimemi/futae) 0.9.0 or later on `PATH`.
 
 Optional: a [Nerd Font](https://www.nerdfonts.com/) for the icons, and [nvim-web-devicons](https://github.com/nvim-tree/nvim-web-devicons) for those of files. Without the plugin only directories have one. Without a Nerd Font, set `icons = false`.
 
@@ -109,7 +109,7 @@ The highlight groups are `FutaeDirectory`, `FutaeMarked` and `FutaeCut`.
 
 ## Development
 
-The tests need [mini.nvim](https://github.com/echasnovski/mini.nvim) in `deps/mini.nvim`. Those of the tree also need futae 0.8.0 or later. Without one on `PATH` they are skipped; one named by `FUTAE_BIN` has to work, or they fail:
+The tests need [mini.nvim](https://github.com/echasnovski/mini.nvim) in `deps/mini.nvim`. Those of the tree also need futae 0.9.0 or later. Without one on `PATH` they are skipped; one named by `FUTAE_BIN` has to work, or they fail:
 
 ```sh
 FUTAE_BIN=/path/to/futae nvim -u NONE -l scripts/run_tests.lua tests/test_tree.lua

@@ -4,7 +4,7 @@ local Client = {}
 Client.__index = Client
 
 local PROTOCOL = 1
-local OLDEST = "0.8.0"
+local OLDEST = "0.9.0"
 
 -- Splits chunks, which can end anywhere, into lines.
 local function lines(emit)

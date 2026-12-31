@@ -4,9 +4,9 @@ local ok, probe = pcall(function()
   return vim.system({ bin, "--serve" }, { stdin = '{"id":1,"method":"hello"}\n' }):wait(10000)
 end)
 local version = ok and probe.code == 0 and (probe.stdout or ""):match('"version":"([^"]+)"')
-local available = version and vim.version.ge(version, "0.8.0")
+local available = version and vim.version.ge(version, "0.9.0")
 -- One that was asked for by name has to be there; only a missing default is skipped.
-assert(available or not vim.env.FUTAE_BIN, "FUTAE_BIN is set, but is not futae 0.8.0 or later")
+assert(available or not vim.env.FUTAE_BIN, "FUTAE_BIN is set, but is not futae 0.9.0 or later")
 
 local eq = MiniTest.expect.equality
 local root, futae, messages, original_notify
@@ -14,7 +14,7 @@ local T = MiniTest.new_set({
   hooks = {
     pre_case = function()
       if not available then
-        MiniTest.skip("needs futae 0.8.0 or later")
+        MiniTest.skip("needs futae 0.9.0 or later")
       end
       vim.cmd("silent! %bwipeout!")
       vim.cmd("silent! only!")
@@ -387,6 +387,26 @@ T["mistakes in edited names rename nothing and lose nothing"] = function()
     press("<Esc>")
     wait_for(CLOSED)
   end
+end
+
+T["names that could not be renamed stay, to be written again"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "x.txt", "y.txt" })
+  vim.fn.delete(root .. "/b.txt")
+  vim.cmd.write()
+  vim.wait(5000, function()
+    return #messages > 0 and not futae.busy()
+  end, 10)
+  eq(#messages, 1)
+  eq({ vim.bo.filetype, lines(), vim.bo.modified }, { "futae-names", { "dir", "x.txt", "y.txt" }, true })
+  eq(vim.uv.fs_stat(root .. "/x.txt") ~= nil, true)
+  -- What was renamed is written; only what wasn't is renamed again.
+  vim.fn.writefile({ "b.txt" }, root .. "/b.txt")
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  x.txt", "  y.txt" })
+  eq(vim.fn.readfile(root .. "/y.txt"), { "b.txt" })
+  eq(#messages, 1)
 end
 
 T["names can be written and closed at once"] = function()

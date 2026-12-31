@@ -46,6 +46,30 @@ local function leave(tree, reveal)
   tree:refresh(reveal)
 end
 
+-- After some of the names could not be renamed: those that were are written, and the others
+-- stay edited, to be corrected and written again.
+local function keep(tree, names, asked, lines, moved)
+  if tree.names ~= names then
+    return
+  end
+  for ix, row in ipairs(names.rows) do
+    if row.path then
+      names.rows[ix] = vim.tbl_extend("force", row, { path = tree:followed(row.path, moved) })
+    end
+  end
+  for _, ix in ipairs(asked) do
+    if vim.fs.basename(vim.fs.normalize(names.rows[ix].path)) == lines[ix] then
+      names.shown[ix] = lines[ix]
+    end
+  end
+  local modified = false
+  for ix, line in ipairs(vim.api.nvim_buf_get_lines(names.buf, 0, -1, false)) do
+    modified = modified or line ~= names.shown[ix]
+  end
+  vim.bo[names.buf].modified = modified
+  decorate(tree, names)
+end
+
 local function save(tree, names)
   local buf = names.buf
   local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
@@ -53,51 +77,68 @@ local function save(tree, names)
     local message = "nothing renamed: %d lines for %d files; keep one line per file"
     return tree:notify(message:format(#lines, #names.rows))
   end
-  local renames = {}
+  local renames, asked = {}, {}
   for ix, row in ipairs(names.rows) do
     if lines[ix] ~= names.shown[ix] then
       if not row.path then
         return tree:notify(("nothing renamed: %s is not valid Unicode"):format(names.shown[ix]))
       end
       renames[#renames + 1] = { from = row.path, name = lines[ix] }
+      asked[#asked + 1] = ix
     end
   end
   local current = tree:current()
   local at = current and current.path
 
-  local answered, failed, waiting = false, nil, true
+  -- `failed` is the error that renamed nothing; `kept` that not all were renamed, which futae has
+  -- already said.
+  local finished, failed, kept, waiting = false, nil, false, true
   local function settle()
     if failed then
       return tree:notify(failed)
     end
-    if tree.names == names then
-      vim.bo[buf].modified = false
-      -- Not from within the autocommand that writes the buffer, which goes away.
-      vim.schedule(function()
-        if tree.names == names then
-          leave(tree, at)
-        end
-      end)
+    if kept or tree.names ~= names then
+      return
     end
+    vim.bo[buf].modified = false
+    -- Not from within the autocommand that writes the buffer, which goes away.
+    vim.schedule(function()
+      if tree.names == names then
+        leave(tree, at)
+      end
+    end)
   end
   if #renames == 0 then
     return settle()
   end
-  tree:request("rename_all", { renames = renames }, function(err)
-    answered, failed = true, err
+  local function finish()
+    finished = true
     if not waiting then
       settle()
     end
+  end
+  tree:request("rename_all", { renames = renames }, function(err, result)
+    if err then
+      failed = err
+      finish()
+    elseif not result.queued then
+      finish()
+    end
   end, function(report)
     at = at and tree:followed(at, report.moved)
+    if report.done < report.total or report.cancelled then
+      kept = true
+      keep(tree, names, asked, lines, report.moved)
+    end
     tree:refresh(at)
+    finish()
   end)
-  -- Until it is known whether the names are fine, so that `:wq` doesn't quit if they are not.
+  -- Until it is known whether the names were renamed, so that `:wq` doesn't quit if they were not.
   vim.wait(5000, function()
-    return answered or not tree.client or tree.client.dead
+    return finished or not tree.client or tree.client.dead
   end, 5)
   waiting = false
-  if answered then
+  if finished then
     settle()
   end
 end
