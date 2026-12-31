@@ -20,6 +20,7 @@ local defaults = {
     ["."] = "root_here",
     ["a"] = "create",
     ["cw"] = "rename",
+    ["R"] = "edit_names",
     ["D"] = "trash",
     ["yy"] = "copy",
     ["dd"] = "cut",

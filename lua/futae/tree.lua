@@ -1,5 +1,6 @@
 -- The tree in its window. One per Neovim, shown in any number of tab pages.
 local actions = require("futae.actions")
+local names = require("futae.names")
 
 local Tree = {}
 Tree.__index = Tree
@@ -17,6 +18,7 @@ local HELP = {
   root_here = "Make this directory the root",
   create = "Create a file, or a directory with a trailing /",
   rename = "Rename",
+  edit_names = "Edit all names in place; :w renames",
   trash = "Move to the trash",
   copy = "Copy, to be pasted with p",
   cut = "Cut, to be pasted with p",
@@ -38,8 +40,6 @@ function Tree.new(opts)
     rows = {},
     open = {},
     marks = {},
-    -- What was renamed and can be undone, the latest last.
-    renames = {},
     hidden = false,
     confirm_trash = true,
     asked = 0,
@@ -50,13 +50,21 @@ function Tree:notify(message, level)
   vim.notify("futae: " .. message, level or vim.log.levels.ERROR)
 end
 
+-- `done` makes it a file operation. Returns whether it was sent.
 function Tree:request(method, params, callback, done)
+  -- One that was asked for before, as by a question still open, would move files away from the
+  -- names being edited.
+  if done and self.names and method ~= "rename_all" then
+    self:notify(("no %s while the names are edited"):format(method), vim.log.levels.WARN)
+    return false
+  end
   local client = self.client
   if not client or client.dead then
     local err
     client, err = require("futae.client").start(self.opts, {
       finished = function(report)
         self.progress = nil
+        self:moved(report.moved)
         for _, message in ipairs(report.errors) do
           self:notify(message)
         end
@@ -80,11 +88,13 @@ function Tree:request(method, params, callback, done)
       end
     end)
     if not client then
-      return self:notify(err)
+      self:notify(err)
+      return false
     end
     self.client = client
   end
   client:request(method, params, callback, done)
+  return true
 end
 
 -- Runs a file operation. `done` is called when it has finished, with how it went.
@@ -132,15 +142,39 @@ function Tree:transfer(mode, paths, dest, conflict)
   end)
 end
 
--- The window in the current tab page.
+-- The window in the current tab page, also while the names are edited in it.
 function Tree:window()
-  if self.buf and vim.api.nvim_buf_is_valid(self.buf) then
-    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-      if vim.api.nvim_win_get_buf(win) == self.buf then
-        return win
-      end
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    local buf = vim.api.nvim_win_get_buf(win)
+    if buf == self.buf or (self.names and buf == self.names.buf) then
+      return win
     end
   end
+end
+
+-- Options of a window belong to the buffer in it as well, so each buffer needs them.
+local function dress(win)
+  for name, value in pairs({
+    winfixwidth = true,
+    winfixbuf = true,
+    number = false,
+    relativenumber = false,
+    signcolumn = "no",
+    foldcolumn = "0",
+    statuscolumn = "",
+    cursorline = true,
+    wrap = false,
+    list = false,
+    spell = false,
+  }) do
+    vim.wo[win][0][name] = value
+  end
+end
+
+function Tree:put(win, buf)
+  vim.wo[win][0].winfixbuf = false
+  vim.api.nvim_win_set_buf(win, buf)
+  dress(win)
 end
 
 function Tree:_create_buffer()
@@ -161,6 +195,9 @@ function Tree:_create_buffer()
 end
 
 function Tree:show(root, reveal)
+  if not names.stop(self) then
+    return
+  end
   if not self.buf or not vim.api.nvim_buf_is_valid(self.buf) then
     self:_create_buffer()
   end
@@ -171,21 +208,7 @@ function Tree:show(root, reveal)
       win = -1,
       width = self.opts.width,
     })
-    for name, value in pairs({
-      winfixwidth = true,
-      winfixbuf = true,
-      number = false,
-      relativenumber = false,
-      signcolumn = "no",
-      foldcolumn = "0",
-      statuscolumn = "",
-      cursorline = true,
-      wrap = false,
-      list = false,
-      spell = false,
-    }) do
-      vim.wo[win][0][name] = value
-    end
+    dress(win)
   else
     vim.api.nvim_set_current_win(win)
   end
@@ -195,7 +218,7 @@ end
 
 function Tree:close()
   local win = self:window()
-  if not win then
+  if not win or not names.stop(self) then
     return
   end
   if #vim.api.nvim_tabpage_list_wins(0) == 1 then
@@ -222,7 +245,8 @@ end
 -- `reveal`. `self.root` changes only with the rows that go with it, so that nothing acts on rows
 -- of one directory as if they were in another.
 function Tree:refresh(reveal, root)
-  if not (root or self.wanted_root or self.root) or not self.buf then
+  -- The names being edited belong to the rows as they are. The tree is read again afterwards.
+  if self.names or not (root or self.wanted_root or self.root) or not self.buf then
     return
   end
   self.asked = self.asked + 1
@@ -244,6 +268,9 @@ function Tree:refresh(reveal, root)
     if err then
       return self:notify(err)
     end
+    if self.unread and asked >= self.unread then
+      self.unread = nil
+    end
     local row = self:current()
     self.root = result.root
     self.rows = result.rows
@@ -263,16 +290,25 @@ function Tree:refresh(reveal, root)
   end)
 end
 
-local function icon_of(row)
+local function icon_of(row, devicons)
   if row.dir then
     return row.open and "\u{f07c} " or "\u{f07b} ", "Directory"
   end
-  local ok, devicons = pcall(require, "nvim-web-devicons")
-  if ok then
+  if devicons then
     local icon, group = devicons.get_icon(row.name, nil, { default = true })
     return icon .. " ", group
   end
   return "", nil
+end
+
+-- What is before the name: the indent, the icon and its highlight group.
+function Tree:prefix(row)
+  local arrow = row.dir and (row.open and "▾ " or "▸ ") or "  "
+  local before = ("  "):rep(row.depth) .. arrow
+  if self.opts.icons then
+    return before, icon_of(row, self.devicons)
+  end
+  return before, "", nil
 end
 
 -- In every tab page, since the rows and so the root are the same in all of them.
@@ -302,14 +338,12 @@ function Tree:draw()
       cut[path] = true
     end
   end
+  -- Once, as looking for what is not installed takes long.
+  local found, devicons = pcall(require, "nvim-web-devicons")
+  self.devicons = found and devicons or nil
   local text, marks = {}, {}
   for ix, row in ipairs(self.rows) do
-    local arrow = row.dir and (row.open and "▾ " or "▸ ") or "  "
-    local before = ("  "):rep(row.depth) .. arrow
-    local icon, group = "", nil
-    if self.opts.icons then
-      icon, group = icon_of(row)
-    end
+    local before, icon, group = self:prefix(row)
     -- A name can contain a line break outside of Windows.
     local name = row.name:gsub("\n", "?")
     text[ix] = before .. icon .. name
@@ -466,61 +500,142 @@ local function each_file_buffer(paths, callback)
   end
 end
 
--- Lets open buffers and directories follow a file or directory to its new name.
-function Tree:renamed(from, to)
-  for path in pairs(self.open) do
-    local inside, rest = below(path, from)
-    if inside then
-      self.open[path] = nil
-      self.open[to .. rest] = true
+-- `path` after `moved`, pairs of old and new paths in the order things were moved.
+local function follow(path, moved)
+  for _, move in ipairs(moved) do
+    if path == move.from or path:sub(1, #move.inside) == move.inside then
+      path = move.to .. path:sub(#move.from + 1)
     end
   end
-  each_file_buffer({ from }, function(buf, rest)
-    local old = vim.api.nvim_buf_get_name(buf)
-    local new = normalize(to) .. rest
-    -- Neovim matches buffer names ignoring case where 'fileignorecase' is set, as on Windows.
-    local function key(name)
-      return vim.o.fileignorecase and vim.fn.tolower(name) or name
-    end
-    -- A buffer can already have the new name, as one opened before the file was there.
-    local taken = vim.iter(vim.api.nvim_list_bufs()):find(function(other)
-      return other ~= buf and key(normalize(vim.api.nvim_buf_get_name(other))) == key(new)
-    end)
-    if taken then
-      local function keep()
-        self:notify(
-          ("%s is open with unsaved changes, so the buffer of %s keeps its old name"):format(new, old),
-          vim.log.levels.WARN
-        )
-      end
-      if vim.bo[taken].modified then
-        return keep()
-      end
-      local wins = vim.fn.win_findbuf(taken)
-      -- Leaving it runs BufLeave, which can still change it; 'bufhidden' must not take it away
-      -- before that is seen.
-      local bufhidden = vim.bo[taken].bufhidden
-      vim.bo[taken].bufhidden = "hide"
+  return path
+end
+
+local function normalized(moved)
+  return vim.tbl_map(function(move)
+    local from = normalize(move[1])
+    return { from = from, inside = from .. "/", to = normalize(move[2]) }
+  end, moved)
+end
+
+-- As `follow`, but spelled as futae does.
+local function follow_native(path, moved)
+  local old = normalize(path)
+  local new = follow(old, moved)
+  if new == old then
+    return path
+  end
+  return vim.fn.has("win32") == 1 and new:gsub("/", "\\") or new
+end
+
+-- Where `paths` are after the moves of a report. What isn't a path stays.
+function Tree:followed(paths, moved)
+  moved = normalized(moved)
+  return vim.tbl_map(function(path)
+    return path and follow_native(path, moved)
+  end, paths)
+end
+
+-- Neovim matches buffer names ignoring case where 'fileignorecase' is set, as on Windows.
+local function key(name)
+  name = normalize(name)
+  return vim.o.fileignorecase and vim.fn.tolower(name) or name
+end
+
+local function set_buffer_name(buf, name)
+  local old = vim.api.nvim_buf_get_name(buf)
+  vim.api.nvim_buf_set_name(buf, name)
+  -- Neovim leaves an empty buffer with the old name behind.
+  local left = vim.fn.bufnr("^" .. vim.fn.escape(old, "\\^$*.[]~") .. "$")
+  if left > 0 and left ~= buf then
+    pcall(vim.api.nvim_buf_delete, left, {})
+  end
+end
+
+-- A buffer can already have the new name, as one opened before the file was there. `buf` takes its
+-- place, unless that would lose changes. Those in `moving` get out of the way themselves.
+local function make_room(buf, name, moving)
+  local taken = vim.iter(vim.api.nvim_list_bufs()):find(function(other)
+    return not moving[other] and key(vim.api.nvim_buf_get_name(other)) == key(name)
+  end)
+  if not taken then
+    return true
+  end
+  if vim.bo[taken].modified then
+    return false
+  end
+  local wins = vim.fn.win_findbuf(taken)
+  -- Leaving it runs BufLeave, which can still change it; 'bufhidden' must not take it away
+  -- before that is seen.
+  local bufhidden = vim.bo[taken].bufhidden
+  vim.bo[taken].bufhidden = "hide"
+  for _, win in ipairs(wins) do
+    pcall(vim.api.nvim_win_set_buf, win, buf)
+  end
+  if vim.api.nvim_buf_is_valid(taken) then
+    if vim.bo[taken].modified then
       for _, win in ipairs(wins) do
-        pcall(vim.api.nvim_win_set_buf, win, buf)
+        pcall(vim.api.nvim_win_set_buf, win, taken)
       end
-      if vim.api.nvim_buf_is_valid(taken) then
-        if vim.bo[taken].modified then
-          for _, win in ipairs(wins) do
-            pcall(vim.api.nvim_win_set_buf, win, taken)
-          end
-          vim.bo[taken].bufhidden = bufhidden
-          return keep()
-        end
-        vim.api.nvim_buf_delete(taken, { force = true })
+      vim.bo[taken].bufhidden = bufhidden
+      return false
+    end
+    vim.api.nvim_buf_delete(taken, { force = true })
+  end
+  return true
+end
+
+local function move_buffers(tree, moved)
+  -- The new names, by buffer.
+  local moving = {}
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    local name = vim.api.nvim_buf_get_name(buf)
+    if name ~= "" and vim.bo[buf].buftype == "" then
+      local old = normalize(name)
+      local new = follow(old, moved)
+      moving[buf] = new ~= old and new or nil
+    end
+  end
+  -- Names that are different files can be the same buffer name, as with 'fileignorecase'. Only one
+  -- buffer can have it.
+  local claimed = {}
+  for buf, new in pairs(moving) do
+    local other = claimed[key(new)]
+    if other then
+      moving[buf] = nil
+      local message = "%s and %s are one buffer name here, so the buffer of %s keeps its old name"
+      tree:notify(message:format(moving[other], new, vim.api.nvim_buf_get_name(buf)), vim.log.levels.WARN)
+    else
+      claimed[key(new)] = buf
+    end
+  end
+  -- One that stays can be in the way of others.
+  local again = true
+  while again do
+    again = false
+    for buf, new in pairs(moving) do
+      if not make_room(buf, new, moving) then
+        moving[buf] = nil
+        again = true
+        local message = "%s is open with unsaved changes, so the buffer of %s keeps its old name"
+        tree:notify(message:format(new, vim.api.nvim_buf_get_name(buf)), vim.log.levels.WARN)
       end
     end
-    vim.api.nvim_buf_set_name(buf, new)
-    -- Neovim leaves an empty buffer with the old name behind.
-    local left = vim.fn.bufnr("^" .. vim.fn.escape(old, "\\^$*.[]~") .. "$")
-    if left > 0 and left ~= buf then
-      pcall(vim.api.nvim_buf_delete, left, {})
+  end
+  -- Swapped names go through temporary ones, as their files did.
+  local wanted = {}
+  for buf, new in pairs(moving) do
+    wanted[key(new)] = buf
+  end
+  for buf in pairs(moving) do
+    local name = vim.api.nvim_buf_get_name(buf)
+    if (wanted[key(name)] or buf) ~= buf then
+      set_buffer_name(buf, ("%s.futae-%d-%d"):format(name, buf, vim.uv.hrtime()))
     end
+  end
+  for buf, new in pairs(moving) do
+    set_buffer_name(buf, new)
+  end
+  for buf in pairs(moving) do
     -- Without this, writing it would complain that the file already exists. Unsaved changes are
     -- kept, so there `:w!` is needed.
     if vim.api.nvim_buf_is_loaded(buf) and not vim.bo[buf].modified then
@@ -528,7 +643,38 @@ function Tree:renamed(from, to)
         vim.cmd("silent! edit")
       end)
     end
-  end)
+  end
+end
+
+-- Lets the tree and open buffers follow what was moved or renamed.
+function Tree:moved(moved)
+  if #moved == 0 then
+    return
+  end
+  moved = normalized(moved)
+  local function follow_all(paths)
+    local new = {}
+    for path, value in pairs(paths) do
+      new[follow_native(path, moved)] = value
+    end
+    return new
+  end
+  self.open = follow_all(self.open)
+  self.marks = follow_all(self.marks)
+  if self.register then
+    -- In place, as `transfer` recognizes the register by its table.
+    for ix, path in ipairs(self.register.paths) do
+      self.register.paths[ix] = follow_native(path, moved)
+    end
+  end
+  self.root = self.root and follow_native(self.root, moved)
+  -- The rows are where things were until the tree is read after this.
+  self.unread = self.unread or self.asked + 1
+  -- Their autocommands can fail; what was moved still has to be read again and reported.
+  local ok, err = pcall(move_buffers, self, moved)
+  if not ok then
+    self:notify("open buffers could not all follow what was moved: " .. tostring(err))
+  end
 end
 
 -- Closes the buffers of files that are gone, unless they have unsaved changes.

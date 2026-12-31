@@ -4,6 +4,7 @@ local Client = {}
 Client.__index = Client
 
 local PROTOCOL = 1
+local OLDEST = "0.9.0"
 
 -- Splits chunks, which can end anywhere, into lines.
 local function lines(emit)
@@ -70,9 +71,11 @@ function Client:request(method, params, callback, done)
   end
   self.id = self.id + 1
   local id = self.id
+  -- It is running from when it is asked for, as its reply can still say it was queued.
+  self.jobs[id] = done
   self.replies[id] = function(err, result)
-    if done and not err and result.queued then
-      self.jobs[id] = done
+    if err or not result.queued then
+      self.jobs[id] = nil
     end
     callback(err, result)
   end
@@ -81,7 +84,9 @@ function Client:request(method, params, callback, done)
 end
 
 function Client:busy()
-  return next(self.jobs) ~= nil
+  return next(self.jobs) ~= nil or vim.iter(self.waiting):any(function(request)
+    return request[4] ~= nil
+  end)
 end
 
 -- Ends the input, which makes futae cancel what is running and clean up after it.
@@ -137,10 +142,13 @@ function M.start(opts, on, ready)
     end)
   end)
   if not ok then
-    return nil, ("could not start %s; futae 0.7.0 or later has to be installed"):format(opts.bin)
+    return nil, ("could not start %s; futae %s or later has to be installed"):format(opts.bin, OLDEST)
   end
   self.process = process
   self:request("hello", {}, function(err, hello)
+    if not err and vim.version.lt(hello.version, OLDEST) then
+      err = ("futae %s or later is needed, but this is %s; futae --self-update"):format(OLDEST, hello.version)
+    end
     if err or hello.protocol ~= PROTOCOL then
       self:_fail(err or "this version of futae doesn't go with this version of futae.nvim")
       return self:_close()

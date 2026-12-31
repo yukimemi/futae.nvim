@@ -3,9 +3,10 @@ local bin = vim.env.FUTAE_BIN or "futae"
 local ok, probe = pcall(function()
   return vim.system({ bin, "--serve" }, { stdin = '{"id":1,"method":"hello"}\n' }):wait(10000)
 end)
-local available = ok and probe.code == 0 and (probe.stdout or ""):find('"protocol":1', 1, true) ~= nil
+local version = ok and probe.code == 0 and (probe.stdout or ""):match('"version":"([^"]+)"')
+local available = version and vim.version.ge(version, "0.9.0")
 -- One that was asked for by name has to be there; only a missing default is skipped.
-assert(available or not vim.env.FUTAE_BIN, "FUTAE_BIN is set, but is not futae 0.7.0 or later")
+assert(available or not vim.env.FUTAE_BIN, "FUTAE_BIN is set, but is not futae 0.9.0 or later")
 
 local eq = MiniTest.expect.equality
 local root, futae, messages, original_notify
@@ -13,7 +14,7 @@ local T = MiniTest.new_set({
   hooks = {
     pre_case = function()
       if not available then
-        MiniTest.skip("needs futae 0.7.0 or later")
+        MiniTest.skip("needs futae 0.9.0 or later")
       end
       vim.cmd("silent! %bwipeout!")
       vim.cmd("silent! only!")
@@ -300,6 +301,461 @@ T["renames to a name that looks like a variable"] = function()
   end, 10)
   vim.env.FUTAE_TEST_VAR = nil
   eq((vim.api.nvim_buf_get_name(buf):gsub("\\", "/")), root .. "/$FUTAE_TEST_VAR")
+  eq(messages, {})
+end
+
+local function edit(names)
+  press("R")
+  eq(vim.bo.filetype, "futae-names")
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, names)
+end
+
+local function name_of(buf)
+  return vim.fs.normalize(vim.api.nvim_buf_get_name(buf)):sub(#root + 2)
+end
+
+T["edited names are renamed when written"] = function()
+  local bufs = {}
+  for _, name in ipairs({ "dir/c.txt", "a.txt", "b.txt" }) do
+    vim.cmd.edit(vim.fn.fnameescape(root .. "/" .. name))
+    bufs[name] = vim.api.nvim_get_current_buf()
+  end
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  press("ggl")
+  local before = { "▾ dir", "  ▸ 資料", "    c.txt", "  a.txt", "  b.txt" }
+  wait_for(before)
+  press("jl")
+  before = { "▾ dir", "  ▾ 資料", "      議事録.txt", "    c.txt", "  a.txt", "  b.txt" }
+  wait_for(before)
+  press("R")
+  eq(lines(), { "dir", "資料", "議事録.txt", "c.txt", "a.txt", "b.txt" })
+  press("<Esc>")
+  wait_for(before)
+  eq(vim.api.nvim_win_get_cursor(0)[1], 2)
+
+  -- Two swap, and a directory changes together with what is in it.
+  edit({ "親", "子", "議事録.txt", "d.txt", "b.txt", "a.txt" })
+  press("4G")
+  vim.cmd.write()
+  wait_for({ "▾ 親", "  ▾ 子", "      議事録.txt", "    d.txt", "  a.txt", "  b.txt" })
+  eq(vim.api.nvim_get_current_line(), "    d.txt")
+  eq({ vim.bo.filetype, vim.wo.winfixbuf, vim.wo.number }, { "futae", true, false })
+  eq(vim.fn.readfile(root .. "/a.txt"), { "b.txt" })
+  eq(name_of(bufs["a.txt"]), "b.txt")
+  eq(name_of(bufs["b.txt"]), "a.txt")
+  eq(name_of(bufs["dir/c.txt"]), "親/d.txt")
+  eq(vim.api.nvim_buf_get_lines(bufs["a.txt"], 0, -1, false), { "a.txt" })
+  vim.api.nvim_buf_call(bufs["dir/c.txt"], function()
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "changed" })
+    vim.cmd.write()
+  end)
+  eq(vim.fn.readfile(root .. "/親/d.txt"), { "changed" })
+
+  press("u")
+  wait_for(before)
+  for name, buf in pairs(bufs) do
+    eq(name_of(buf), name)
+  end
+  -- A directory that followed can still be closed.
+  press("ggh")
+  wait_for(CLOSED)
+  eq(messages, {})
+end
+
+T["mistakes in edited names rename nothing and lose nothing"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  for ix, names in ipairs({
+    { "dir", "a.txt" },
+    { "dir", "x", "x" },
+    { "dir", "a/b", "b.txt" },
+    { "dir", "b.txt", "b.txt" },
+  }) do
+    edit(names)
+    pcall(vim.cmd.write)
+    eq(#messages, ix)
+    assert(messages[ix]:find("nothing renamed", 1, true), messages[ix])
+    eq({ lines(), vim.bo.modified }, { names, true })
+    -- Neither leaving nor closing the tree throws them away.
+    press("<Esc>")
+    futae.toggle()
+    eq({ lines(), vim.bo.modified }, { names, true })
+    vim.cmd("edit!")
+    eq({ lines(), vim.bo.modified }, { { "dir", "a.txt", "b.txt" }, false })
+    messages = vim.list_slice(messages, 1, ix)
+    press("<Esc>")
+    wait_for(CLOSED)
+  end
+end
+
+T["names that could not be renamed stay, to be written again"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "x.txt", "y.txt" })
+  vim.fn.delete(root .. "/b.txt")
+  vim.cmd.write()
+  vim.wait(5000, function()
+    return #messages > 0 and not futae.busy()
+  end, 10)
+  eq(#messages, 1)
+  eq({ vim.bo.filetype, lines(), vim.bo.modified }, { "futae-names", { "dir", "x.txt", "y.txt" }, true })
+  eq(vim.uv.fs_stat(root .. "/x.txt") ~= nil, true)
+  -- What was renamed is written; only what wasn't is renamed again.
+  vim.fn.writefile({ "b.txt" }, root .. "/b.txt")
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  x.txt", "  y.txt" })
+  eq(vim.fn.readfile(root .. "/y.txt"), { "b.txt" })
+  eq(#messages, 1)
+end
+
+T["names are written when a followed buffer can't be renamed"] = function()
+  vim.cmd.edit(vim.fn.fnameescape(root .. "/a.txt"))
+  local buf = vim.api.nvim_get_current_buf()
+  vim.api.nvim_create_autocmd("BufFilePre", {
+    buffer = buf,
+    once = true,
+    callback = function()
+      error("refused")
+    end,
+  })
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "x.txt", "b.txt" })
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  b.txt", "  x.txt" })
+  eq(#messages, 1)
+  eq(vim.uv.fs_stat(root .. "/x.txt") ~= nil, true)
+end
+
+T["edits made while names are written stay"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "x.txt", "b.txt" })
+  -- futae answers only after writing has stopped waiting for it.
+  local original = vim.wait
+  vim.wait = function()
+    return false
+  end
+  vim.cmd.write()
+  vim.wait = original
+  vim.api.nvim_buf_set_lines(0, 1, 2, false, { "y.txt" })
+  vim.wait(5000, function()
+    return vim.uv.fs_stat(root .. "/x.txt") ~= nil and not futae.busy()
+  end, 10)
+  vim.wait(50)
+  eq({ vim.bo.filetype, lines(), vim.bo.modified }, { "futae-names", { "dir", "y.txt", "b.txt" }, true })
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  b.txt", "  y.txt" })
+  eq(messages, {})
+end
+
+T["lines deleted while names are written are not lost"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "x.txt", "b.txt" })
+  local original = vim.wait
+  vim.wait = function()
+    return false
+  end
+  vim.cmd.write()
+  vim.wait = original
+  vim.api.nvim_buf_set_lines(0, 2, 3, false, {})
+  vim.wait(5000, function()
+    return vim.uv.fs_stat(root .. "/x.txt") ~= nil and not futae.busy()
+  end, 10)
+  vim.wait(50)
+  eq({ vim.bo.filetype, lines(), vim.bo.modified }, { "futae-names", { "dir", "x.txt" }, true })
+end
+
+T["a swap that futae did without saying so is not undone by writing again"] = function()
+  local start, client = require("futae.client").start, nil
+  require("futae.client").start = function(...)
+    client = start(...)
+    return client
+  end
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  require("futae.client").start = start
+  edit({ "dir", "b.txt", "a.txt" })
+  local original = vim.wait
+  vim.wait = function()
+    return false
+  end
+  -- It swaps them, but nothing it says about that arrives.
+  local request = client.request
+  client.request = function(self, method, params)
+    request(self, method, params, function() end, function() end)
+  end
+  vim.cmd.write()
+  vim.wait = original
+  vim.wait(5000, function()
+    local ok, text = pcall(vim.fn.readfile, root .. "/a.txt")
+    return ok and text[1] == "b.txt" and vim.uv.fs_stat(root .. "/b.txt") ~= nil
+  end, 10)
+  futae.stop()
+  vim.wait(5000, function()
+    return client.dead
+  end, 10)
+  vim.api.nvim_buf_set_lines(0, 0, 1, false, { "later" })
+  vim.cmd.write()
+  eq({ lines(), vim.bo.modified }, { { "later", "b.txt", "a.txt" }, true })
+  eq(#messages, 1)
+  vim.cmd("edit!")
+  wait_for(CLOSED)
+  eq(vim.fn.readfile(root .. "/a.txt"), { "b.txt" })
+end
+
+T["writing again while names are written doesn't swap them back"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "b.txt", "a.txt" })
+  local original = vim.wait
+  vim.wait = function()
+    return false
+  end
+  vim.cmd.write()
+  vim.cmd.write()
+  vim.wait = original
+  wait_for(CLOSED)
+  eq(#messages, 1)
+  eq(vim.fn.readfile(root .. "/a.txt"), { "b.txt" })
+end
+
+T["written names keep a buffer that was changed as it was left"] = function()
+  vim.cmd.edit(vim.fn.fnameescape(root .. "/a.txt"))
+  local buf = vim.api.nvim_get_current_buf()
+  vim.cmd.edit(vim.fn.fnameescape(root .. "/new.txt"))
+  local taken = vim.api.nvim_get_current_buf()
+  local shown = vim.api.nvim_get_current_win()
+  vim.bo[taken].bufhidden = "wipe"
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  vim.api.nvim_create_autocmd("BufLeave", {
+    buffer = taken,
+    once = true,
+    callback = function()
+      vim.api.nvim_buf_set_lines(taken, 0, -1, false, { "unsaved" })
+    end,
+  })
+  edit({ "dir", "new.txt", "b.txt" })
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  b.txt", "  new.txt" })
+  eq(#messages, 1)
+  eq(vim.api.nvim_buf_get_lines(taken, 0, -1, false), { "unsaved" })
+  eq(vim.api.nvim_win_get_buf(shown), taken)
+  eq(vim.fs.normalize(vim.api.nvim_buf_get_name(buf)), root .. "/a.txt")
+end
+
+T["names are not edited while a file operation runs"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "a.txt", "x.txt" })
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  a.txt", "  x.txt" })
+  -- The names would still be those from before the undo.
+  press("uR")
+  eq({ vim.bo.filetype, #messages }, { "futae", 1 })
+  wait_for(CLOSED)
+  edit({ "dir", "x.txt", "b.txt" })
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  b.txt", "  x.txt" })
+  eq(vim.fn.readfile(root .. "/x.txt"), { "a.txt" })
+end
+
+T["a question answered while names are edited moves nothing"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  vim.fn.writefile({ "other" }, root .. "/dir/a.txt")
+  press("ggjddggl")
+  local open = { "▾ dir", "  ▸ 資料", "    a.txt", "    c.txt", "  a.txt", "  b.txt" }
+  wait_for(open)
+  local original, reply = vim.ui.select, nil
+  vim.ui.select = function(_, _, callback)
+    reply = callback
+  end
+  press("ggp")
+  vim.wait(5000, function()
+    return reply ~= nil
+  end, 10)
+  vim.ui.select = original
+  press("R")
+  eq(vim.bo.filetype, "futae-names")
+  reply({ "replace" })
+  eq(#messages, 1)
+  press("<Esc>")
+  wait_for(open)
+  eq(vim.fn.readfile(root .. "/dir/a.txt"), { "other" })
+end
+
+T["names can be written after futae could not be started"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "x.txt", "b.txt" })
+  futae.stop()
+  vim.wait(200)
+  local client = require("futae.client")
+  local start = client.start
+  client.start = function()
+    return nil, "could not start"
+  end
+  vim.cmd.write()
+  client.start = start
+  eq({ #messages, vim.bo.modified }, { 1, true })
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  b.txt", "  x.txt" })
+end
+
+T["names can be written after futae exited before it could be asked"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "x.txt", "b.txt" })
+  futae.stop()
+  vim.wait(200)
+  local client = require("futae.client")
+  local start = client.start
+  client.start = function(opts, ...)
+    -- Exits without answering hello.
+    return start(vim.tbl_extend("force", opts, { bin = vim.v.progpath }), ...)
+  end
+  vim.cmd.write()
+  client.start = start
+  vim.wait(5000, function()
+    return #messages > 0
+  end, 10)
+  eq({ #messages, vim.bo.modified }, { 1, true })
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  b.txt", "  x.txt" })
+end
+
+T["names that are one buffer name rename their files"] = function()
+  if vim.uv.fs_stat(root .. "/A.TXT") then
+    MiniTest.skip("names differing in case are one file here")
+  end
+  local fileignorecase = vim.o.fileignorecase
+  vim.o.fileignorecase = true
+  local bufs = {}
+  for _, name in ipairs({ "a.txt", "b.txt" }) do
+    vim.cmd.edit(vim.fn.fnameescape(root .. "/" .. name))
+    bufs[#bufs + 1] = vim.api.nvim_get_current_buf()
+  end
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "x.txt", "X.txt" })
+  vim.cmd.write()
+  vim.wait(5000, function()
+    return vim.bo.filetype == "futae" and not futae.busy()
+  end, 10)
+  vim.o.fileignorecase = fileignorecase
+  eq({ vim.bo.filetype, #messages }, { "futae", 1 })
+  eq({ vim.uv.fs_stat(root .. "/x.txt") ~= nil, vim.uv.fs_stat(root .. "/X.txt") ~= nil }, { true, true })
+  -- One of them follows its file.
+  local names = vim.tbl_map(function(buf)
+    return vim.fs.basename(vim.api.nvim_buf_get_name(buf))
+  end, bufs)
+  eq(vim.tbl_contains({ "x.txt|b.txt", "a.txt|X.txt" }, table.concat(names, "|")), true)
+end
+
+T["names are not edited before the tree is read again"] = function()
+  local start, client = require("futae.client").start, nil
+  require("futae.client").start = function(...)
+    client = start(...)
+    return client
+  end
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  require("futae.client").start = start
+  edit({ "dir", "b.txt", "a.txt" })
+  vim.cmd.write()
+  wait_for(CLOSED)
+  -- The tree is read again only after the undo has finished.
+  local request, held = client.request, {}
+  client.request = function(self, method, params, callback, done)
+    if method == "tree" then
+      return request(self, method, params, function(err, result)
+        held[#held + 1] = function()
+          callback(err, result)
+        end
+      end, done)
+    end
+    request(self, method, params, callback, done)
+  end
+  press("u")
+  vim.wait(5000, function()
+    return #held > 0 and not futae.busy()
+  end, 10)
+  eq(vim.fn.readfile(root .. "/a.txt"), { "a.txt" })
+  press("R")
+  eq({ vim.bo.filetype, #messages }, { "futae", 1 })
+  client.request = request
+  -- That one read it again.
+  vim.wait(5000, function()
+    return #held == 2
+  end, 10)
+  for _, answer_tree in ipairs(held) do
+    answer_tree()
+  end
+  edit({ "dir", "x.txt", "b.txt" })
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  b.txt", "  x.txt" })
+  eq(vim.fn.readfile(root .. "/x.txt"), { "a.txt" })
+end
+
+T["names that look like variables count as written"] = function()
+  vim.env.FUTAE_TEST_VAR = "elsewhere"
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "$FUTAE_TEST_VAR", "b.txt" })
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  $FUTAE_TEST_VAR", "  b.txt" })
+  vim.env.FUTAE_TEST_VAR = nil
+  eq(messages, {})
+end
+
+T["names are edited in the trees of all tab pages"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  vim.cmd.tabnew()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "x.txt", "b.txt" })
+  vim.cmd.tabprevious()
+  eq(lines(), { "dir", "x.txt", "b.txt" })
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  b.txt", "  x.txt" })
+  vim.cmd.tabnext()
+  eq({ vim.bo.filetype, lines() }, { "futae", { "▸ dir", "  b.txt", "  x.txt" } })
+  vim.cmd("silent! tabonly!")
+  eq(messages, {})
+end
+
+T["names can be written and closed at once"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  edit({ "dir", "a.txt", "z.txt" })
+  vim.cmd("wq")
+  vim.wait(5000, function()
+    return vim.uv.fs_stat(root .. "/z.txt") ~= nil and not futae.busy()
+  end, 10)
+  eq(#vim.api.nvim_tabpage_list_wins(0), 1)
+  futae.open({ dir = root })
+  wait_for({ "▸ dir", "  a.txt", "  z.txt" })
+  eq(messages, {})
+end
+
+T["open buffers follow moved files and back"] = function()
+  vim.cmd.edit(vim.fn.fnameescape(root .. "/a.txt"))
+  local buf = vim.api.nvim_get_current_buf()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  press("ggjddggl")
+  wait_for({ "▾ dir", "  ▸ 資料", "    c.txt", "  a.txt", "  b.txt" })
+  press("ggp")
+  wait_for({ "▾ dir", "  ▸ 資料", "    a.txt", "    c.txt", "  b.txt" })
+  eq(name_of(buf), "dir/a.txt")
+  press("u")
+  wait_for({ "▾ dir", "  ▸ 資料", "    c.txt", "  a.txt", "  b.txt" })
+  eq(name_of(buf), "a.txt")
   eq(messages, {})
 end
 
