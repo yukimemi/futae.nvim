@@ -147,6 +147,16 @@ local function save(tree, names)
       end
       return
     end
+    if reloaded and not failed then
+      for _, ix in ipairs(asked) do
+        if names.shown[ix] ~= lines[ix] then
+          -- A name that could not be renamed keeps its path, where something else can have been
+          -- renamed to, so the rows of the tree can't be trusted until it is read again. It stays
+          -- here, as it does without the :e!, with the names taken back.
+          return fill(tree, names)
+        end
+      end
+    end
     -- Not from within the autocommand that writes the buffer, which goes away.
     vim.schedule(function()
       if done() then

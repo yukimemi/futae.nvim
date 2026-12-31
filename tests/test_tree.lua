@@ -471,12 +471,20 @@ T["taking changes back while names are written goes back to the tree"] = functio
   wait_for({ "▸ dir", "  b.txt", "  x.txt" })
   eq({ vim.bo.filetype, vim.fn.readfile(root .. "/b.txt") }, { "futae", { "a.txt" } })
   eq(messages, {})
+end
 
-  -- Also if something could not be renamed.
-  vim.fn.delete(root .. "/b.txt")
-  write_and_reload({ "dir", "y.txt", "z.txt" })
-  wait_for({ "▸ dir", "  z.txt" })
-  eq({ vim.bo.filetype, #messages }, { "futae", 1 })
+T["names taken back while written stay if one could not be renamed"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  vim.fn.delete(root .. "/a.txt")
+  -- The row of a.txt would then be where b.txt went.
+  write_and_reload({ "dir", "x.txt", "a.txt" })
+  vim.wait(5000, function()
+    return vim.uv.fs_stat(root .. "/b.txt") == nil and not futae.busy()
+  end, 10)
+  vim.wait(50)
+  eq({ vim.bo.filetype, lines(), vim.bo.modified }, { "futae-names", { "dir", "a.txt", "a.txt" }, false })
+  eq(#messages, 1)
 end
 
 T["names edited after taking changes back while they are written stay"] = function()
