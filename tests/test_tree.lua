@@ -514,6 +514,7 @@ T["files are left alone until the tree is read again after a rename"] = function
   vim.cmd.write()
   vim.wait = original
   vim.cmd("edit!")
+  vim.cmd("edit!")
   eq(vim.bo.modifiable, false)
   -- The rows are still those from before.
   vim.wait(5000, function()

@@ -28,6 +28,8 @@ local function fill(tree, names)
   local buf = names.buf
   -- Undo must not go back to the empty buffer.
   vim.bo[buf].undolevels = -1
+  -- `:e!` once more before it is back to the tree.
+  vim.bo[buf].modifiable = true
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, names.shown)
   vim.bo[buf].undolevels = vim.go.undolevels
   vim.bo[buf].modified = false
