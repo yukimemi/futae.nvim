@@ -97,6 +97,27 @@ function Tree:request(method, params, callback, done)
   return true
 end
 
+-- Whether the rows are where things are, or will be again in a moment. Between a rename and the
+-- tree being read again, the path of a row can be that of another file.
+function Tree:is_current()
+  local client = self.renaming and self.renaming.writing
+  if client and not client.dead then
+    self:notify("still renaming; try again when it is done", vim.log.levels.WARN)
+    return false
+  end
+  if client then
+    -- It exited without saying what it renamed.
+    self.renaming = nil
+    self.unread = self.asked + 1
+  end
+  if self.unread then
+    self:refresh()
+    self:notify("the tree is being read again; try again when it is shown", vim.log.levels.WARN)
+    return false
+  end
+  return true
+end
+
 -- Runs a file operation. `done` is called when it has finished, with how it went.
 function Tree:operate(method, params, done)
   self:request(method, params, function(err, result)

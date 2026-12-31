@@ -450,9 +450,60 @@ T["edits made while names are written stay"] = function()
   eq(messages, {})
 end
 
-local function write_and_reload(names)
-  edit(names)
-  -- Goes on before futae answers, as after waiting for long.
+T["taking changes back while names are written goes back to the tree"] = function()
+  local function write_and_reload(names)
+    edit(names)
+    -- Goes on before futae answers, as after waiting for long.
+    local original = vim.wait
+    vim.wait = function()
+      return false
+    end
+    vim.cmd.write()
+    vim.wait = original
+    vim.cmd("edit!")
+  end
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  write_and_reload({ "dir", "b.txt", "x.txt" })
+  wait_for({ "▸ dir", "  b.txt", "  x.txt" })
+  eq({ vim.bo.filetype, vim.fn.readfile(root .. "/b.txt") }, { "futae", { "a.txt" } })
+  eq(messages, {})
+
+  -- Also if something could not be renamed.
+  vim.fn.delete(root .. "/b.txt")
+  write_and_reload({ "dir", "y.txt", "z.txt" })
+  wait_for({ "▸ dir", "  z.txt" })
+  eq({ vim.bo.filetype, #messages }, { "futae", 1 })
+end
+
+T["files are left alone until the tree is read again after a rename"] = function()
+  local start, client = require("futae.client").start, nil
+  require("futae.client").start = function(...)
+    client = start(...)
+    return client
+  end
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  require("futae.client").start = start
+  local inputs, input = 0, vim.ui.input
+  vim.ui.input = function()
+    inputs = inputs + 1
+  end
+  edit({ "dir", "b.txt", "a.txt" })
+  -- Answers are held back, as if they took long.
+  local held, request = {}, client.request
+  client.request = function(self, method, params, callback, done)
+    local function hold(answer)
+      return answer
+        and function(...)
+          local args = { ... }
+          held[#held + 1] = function()
+            answer(unpack(args))
+          end
+        end
+    end
+    request(self, method, params, method == "tree" and hold(callback) or callback, hold(done))
+  end
   local original = vim.wait
   vim.wait = function()
     return false
@@ -460,44 +511,25 @@ local function write_and_reload(names)
   vim.cmd.write()
   vim.wait = original
   vim.cmd("edit!")
-end
-
-T["taking changes back while names are written goes back to the tree"] = function()
-  futae.open({ dir = root })
-  wait_for(CLOSED)
-  write_and_reload({ "dir", "b.txt", "x.txt" })
-  -- Not before futae has said what it moved: the rows of the tree would be where things were.
-  eq(vim.bo.filetype, "futae-names")
-  wait_for({ "▸ dir", "  b.txt", "  x.txt" })
-  eq({ vim.bo.filetype, vim.fn.readfile(root .. "/b.txt") }, { "futae", { "a.txt" } })
-  eq(messages, {})
-end
-
-T["names taken back while written stay if one could not be renamed"] = function()
-  futae.open({ dir = root })
-  wait_for(CLOSED)
-  vim.fn.delete(root .. "/a.txt")
-  -- The row of a.txt would then be where b.txt went.
-  write_and_reload({ "dir", "x.txt", "a.txt" })
+  eq(vim.bo.modifiable, false)
+  -- The rows are still those from before.
   vim.wait(5000, function()
-    return vim.uv.fs_stat(root .. "/b.txt") == nil and not futae.busy()
+    return vim.bo.filetype == "futae" and #held >= 3
   end, 10)
-  vim.wait(50)
-  eq({ vim.bo.filetype, lines(), vim.bo.modified }, { "futae-names", { "dir", "a.txt", "a.txt" }, false })
-  eq(#messages, 1)
-end
+  eq(lines(), CLOSED)
+  for _, key in ipairs({ "cw", "a", "yy", "R" }) do
+    press("Gk" .. key)
+  end
+  eq({ inputs, #messages, vim.bo.filetype }, { 0, 4, "futae" })
 
-T["names edited after taking changes back while they are written stay"] = function()
-  futae.open({ dir = root })
-  wait_for(CLOSED)
-  write_and_reload({ "dir", "x.txt", "b.txt" })
-  vim.api.nvim_buf_set_lines(0, 2, 3, false, { "later.txt" })
-  vim.wait(5000, function()
-    return vim.uv.fs_stat(root .. "/x.txt") ~= nil and not futae.busy()
-  end, 10)
-  vim.wait(50)
-  eq({ vim.bo.filetype, lines(), vim.bo.modified }, { "futae-names", { "dir", "a.txt", "later.txt" }, true })
-  eq(#messages, 1)
+  client.request = request
+  while #held > 0 do
+    table.remove(held, 1)()
+  end
+  vim.wait(300)
+  press("Gkcw")
+  vim.ui.input = input
+  eq({ inputs, vim.fn.readfile(root .. "/a.txt") }, { 1, { "b.txt" } })
 end
 
 T["lines deleted while names are written are not lost"] = function()

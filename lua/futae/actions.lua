@@ -146,6 +146,16 @@ function M.clear(tree)
   tree:draw()
 end
 
+-- What these do to a file goes by the row it is on.
+for _, name in ipairs({ "create", "rename", "trash", "copy", "cut", "paste", "mark" }) do
+  local action = M[name]
+  M[name] = function(tree)
+    if tree:is_current() then
+      action(tree)
+    end
+  end
+end
+
 function M.undo(tree)
   tree:operate("undo", {})
 end

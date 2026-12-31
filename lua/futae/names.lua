@@ -37,6 +37,8 @@ end
 -- Shows the tree again, at `reveal`.
 local function leave(tree, reveal)
   local buf = tree.names.buf
+  -- They may still be written.
+  tree.renaming = tree.names
   tree.names = nil
   vim.bo[buf].modified = false
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
@@ -100,8 +102,6 @@ local function save(tree, names)
     -- were: written again, a swap that was done would be undone.
     return tree:notify("futae exited while renaming, so these names can't be written; :e! goes back to the tree")
   end
-  -- From an `:e!` while a client that exited was renaming.
-  names.reloaded = nil
   local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
   if #lines ~= #names.rows then
     local message = "nothing renamed: %d lines for %d files; keep one line per file"
@@ -125,41 +125,14 @@ local function save(tree, names)
   local finished, failed, waiting = false, nil, true
   local function settle()
     if failed then
-      tree:notify(failed)
+      return tree:notify(failed)
     end
-    -- `:e!` while they were written took the changes back, so it is back to the tree, which is
-    -- read again then, unless the names were edited since.
-    local reloaded = names.reloaded
-    names.reloaded = nil
-    local function done()
-      if tree.names ~= names then
-        return false
-      end
-      if reloaded then
-        return vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), reloaded)
-      end
-      return not failed and not vim.bo[buf].modified
-    end
-    if not done() then
-      if reloaded and tree.names == names then
-        local message = "names edited after :e! while they were written show the old names; :e! takes them back"
-        tree:notify(message, vim.log.levels.WARN)
-      end
+    if tree.names ~= names or vim.bo[buf].modified then
       return
-    end
-    if reloaded and not failed then
-      for _, ix in ipairs(asked) do
-        if names.shown[ix] ~= lines[ix] then
-          -- A name that could not be renamed keeps its path, where something else can have been
-          -- renamed to, so the rows of the tree can't be trusted until it is read again. It stays
-          -- here, as it does without the :e!, with the names taken back.
-          return fill(tree, names)
-        end
-      end
     end
     -- Not from within the autocommand that writes the buffer, which goes away.
     vim.schedule(function()
-      if done() then
+      if tree.names == names and not vim.bo[buf].modified then
         leave(tree, at)
       end
     end)
@@ -203,12 +176,10 @@ end
 
 local function reload(tree, names)
   fill(tree, names)
-  if writing(names) and not names.writing.dead then
+  if writing(names) then
     -- These are the names from before. Left here, they would be written as new ones once the
-    -- renames are done, so it is back to the tree then. Not before: until futae has said what it
-    -- moved, the rows of the tree are where things were.
-    names.reloaded = vim.deepcopy(names.shown)
-  elseif writing(names) then
+    -- renames are done, so it is back to the tree, which is read again then.
+    vim.bo[names.buf].modifiable = false
     -- Not from within the autocommand that reads the buffer, which goes away.
     vim.schedule(function()
       if tree.names == names then
@@ -242,10 +213,8 @@ function M.start(tree)
   if tree.client and not tree.client.dead and tree.client:busy() then
     return tree:notify("a file operation is still running; R when it is done", vim.log.levels.WARN)
   end
-  -- Nor is what was moved, until the tree has been read again.
-  if tree.unread then
-    tree:refresh()
-    return tree:notify("the tree is being read again; R when it is shown", vim.log.levels.WARN)
+  if not tree:is_current() then
+    return
   end
   local cursor = vim.api.nvim_win_get_cursor(win)
   local buf = vim.api.nvim_create_buf(false, false)
