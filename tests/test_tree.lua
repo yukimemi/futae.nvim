@@ -531,6 +531,9 @@ T["files are left alone until the tree is read again after a rename"] = function
     table.remove(held, 1)()
   end
   vim.wait(300)
+  -- Nor once the tree is read again, as the name was asked for a file that has moved.
+  pending("x.txt")
+  eq(#messages, 7)
   press("Gkcw")
   vim.ui.input = input
   eq({ inputs, vim.fn.readfile(root .. "/a.txt"), vim.fn.filereadable(root .. "/x.txt") }, { 2, { "b.txt" }, 0 })
@@ -563,6 +566,7 @@ T["a swap that futae did without saying so is not undone by writing again"] = fu
   futae.open({ dir = root })
   wait_for(CLOSED)
   require("futae.client").start = start
+  press("Gkdd")
   edit({ "dir", "b.txt", "a.txt" })
   local original = vim.wait
   vim.wait = function()
@@ -590,6 +594,12 @@ T["a swap that futae did without saying so is not undone by writing again"] = fu
   vim.cmd("edit!")
   wait_for(CLOSED)
   eq(vim.fn.readfile(root .. "/a.txt"), { "b.txt" })
+  -- What was cut may be the other file now.
+  press("ggp")
+  vim.wait(300)
+  press("ggp")
+  eq(messages[#messages], "futae: nothing to paste")
+  eq(vim.fn.readdir(root), { "a.txt", "b.txt", "dir" })
 end
 
 T["writing again while names are written doesn't swap them back"] = function()
