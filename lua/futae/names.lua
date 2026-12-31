@@ -199,6 +199,11 @@ function M.start(tree)
   if tree.client and not tree.client.dead and tree.client:busy() then
     return tree:notify("a file operation is still running; R when it is done", vim.log.levels.WARN)
   end
+  -- Nor is what was moved, until the tree has been read again.
+  if tree.unread then
+    tree:refresh()
+    return tree:notify("the tree is being read again; R when it is shown", vim.log.levels.WARN)
+  end
   local cursor = vim.api.nvim_win_get_cursor(win)
   local buf = vim.api.nvim_create_buf(false, false)
   local names = { buf = buf, rows = tree.rows, shown = {} }

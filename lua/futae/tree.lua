@@ -259,6 +259,9 @@ function Tree:refresh(reveal, root)
     if err then
       return self:notify(err)
     end
+    if self.unread and asked >= self.unread then
+      self.unread = nil
+    end
     local row = self:current()
     self.root = result.root
     self.rows = result.rows
@@ -643,6 +646,8 @@ function Tree:moved(moved)
     end
   end
   self.root = self.root and follow_native(self.root, moved)
+  -- The rows are where things were until the tree is read after this.
+  self.unread = self.unread or self.asked + 1
   move_buffers(self, moved)
 end
 

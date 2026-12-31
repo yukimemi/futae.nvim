@@ -531,15 +531,58 @@ end
 T["names are not edited while a file operation runs"] = function()
   futae.open({ dir = root })
   wait_for(CLOSED)
-  edit({ "dir", "b.txt", "a.txt" })
+  edit({ "dir", "a.txt", "x.txt" })
   vim.cmd.write()
-  wait_for(CLOSED)
-  eq(vim.fn.readfile(root .. "/a.txt"), { "b.txt" })
+  wait_for({ "▸ dir", "  a.txt", "  x.txt" })
   -- The names would still be those from before the undo.
   press("uR")
   eq({ vim.bo.filetype, #messages }, { "futae", 1 })
   wait_for(CLOSED)
+  edit({ "dir", "x.txt", "b.txt" })
+  vim.cmd.write()
+  wait_for({ "▸ dir", "  b.txt", "  x.txt" })
+  eq(vim.fn.readfile(root .. "/x.txt"), { "a.txt" })
+end
+
+T["names are not edited before the tree is read again"] = function()
+  local start, client = require("futae.client").start, nil
+  require("futae.client").start = function(...)
+    client = start(...)
+    return client
+  end
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  require("futae.client").start = start
+  edit({ "dir", "b.txt", "a.txt" })
+  vim.cmd.write()
+  wait_for(CLOSED)
+  -- The tree is read again only after the undo has finished.
+  local request, held = client.request, {}
+  client.request = function(self, method, params, callback, done)
+    if method == "tree" then
+      return request(self, method, params, function(err, result)
+        held[#held + 1] = function()
+          callback(err, result)
+        end
+      end, done)
+    end
+    request(self, method, params, callback, done)
+  end
+  press("u")
+  vim.wait(5000, function()
+    return #held > 0 and not futae.busy()
+  end, 10)
   eq(vim.fn.readfile(root .. "/a.txt"), { "a.txt" })
+  press("R")
+  eq({ vim.bo.filetype, #messages }, { "futae", 1 })
+  client.request = request
+  -- That one read it again.
+  vim.wait(5000, function()
+    return #held == 2
+  end, 10)
+  for _, answer_tree in ipairs(held) do
+    answer_tree()
+  end
   edit({ "dir", "x.txt", "b.txt" })
   vim.cmd.write()
   wait_for({ "▸ dir", "  b.txt", "  x.txt" })
