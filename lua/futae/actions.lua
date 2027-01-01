@@ -130,6 +130,7 @@ end
 
 -- Goes to the other pane, which can have been closed by itself.
 function M.switch_pane(tree)
+  tree.pair.active = tree.other
   local win = tree.other:window()
   if win then
     vim.api.nvim_set_current_win(win)

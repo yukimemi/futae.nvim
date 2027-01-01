@@ -320,10 +320,12 @@ function Tree:dress(win)
     wrap = false,
     list = false,
     spell = false,
-    -- Tells which pane the keys go to.
-    winhighlight = self.pair and "WinBar:Title,WinBarNC:Comment" or "",
   }) do
     vim.wo[win][0][name] = value
+  end
+  if self.pair then
+    -- Tells which pane the keys go to.
+    vim.wo[win][0].winhighlight = "WinBar:Title,WinBarNC:Comment"
   end
 end
 
