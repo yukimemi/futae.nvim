@@ -40,7 +40,7 @@ end
 local function leave(tree, reveal)
   local buf = tree.names.buf
   -- They may still be written.
-  tree.renaming = tree.names
+  tree.shared.renaming = tree.names
   tree.names = nil
   vim.bo[buf].modified = false
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
@@ -165,10 +165,11 @@ local function save(tree, names)
     finish()
   end)
   -- The client the renames went to.
-  names.writing = sent and not finished and tree.client or nil
+  local client = tree.shared.client
+  names.writing = sent and not finished and client or nil
   -- Until it is known whether the names were renamed, so that `:wq` doesn't quit if they were not.
   vim.wait(5000, function()
-    return finished or not tree.client or tree.client.dead
+    return finished or not client or client.dead
   end, 5)
   waiting = false
   if finished then
@@ -212,7 +213,8 @@ function M.start(tree)
     return
   end
   -- What it moves would not be where the names say.
-  if tree.client and not tree.client.dead and tree.client:busy() then
+  local client = tree.shared.client
+  if client and not client.dead and client:busy() then
     return tree:notify("a file operation is still running; R when it is done", vim.log.levels.WARN)
   end
   if not tree:is_current() then

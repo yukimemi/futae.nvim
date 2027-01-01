@@ -60,13 +60,9 @@ function M.root_here(tree)
 end
 
 function M.create(tree)
-  local row = tree:current()
-  local dir = tree.root
-  if row then
-    dir = row.open and row.path or vim.fs.dirname(row.path)
-  end
+  local dir = tree:destination()
   local shown = vim.fn.fnamemodify(dir, ":t")
-  local moves = tree.moves
+  local moves = tree.shared.moves
   vim.ui.input({ prompt = ("Create in %s (end with / for a directory): "):format(shown) }, function(name)
     -- The answer can come after a rename moved something else to `dir`.
     if name and name ~= "" and tree:is_current(moves) then
@@ -80,7 +76,7 @@ function M.rename(tree)
   if not row then
     return
   end
-  local moves = tree.moves
+  local moves = tree.shared.moves
   vim.ui.input({ prompt = "Rename to: ", default = row.name }, function(name)
     -- The answer can come after a rename moved something else to `row.path`.
     if name and name ~= "" and name ~= row.name and tree:is_current(moves) then
@@ -100,7 +96,7 @@ function M.trash(tree)
   end
   local what = #paths == 1 and vim.fs.basename(paths[1]) or (#paths .. " items")
   local question = ("Move %s to the trash?"):format(what)
-  if tree.confirm_trash and vim.fn.confirm(question, "&Yes\n&No", 2) ~= 1 then
+  if tree.shared.confirm_trash and vim.fn.confirm(question, "&Yes\n&No", 2) ~= 1 then
     return
   end
   tree:clear_marks()
@@ -113,9 +109,10 @@ local function pick_up(mode)
   return function(tree)
     local paths = tree:targets()
     if #paths > 0 then
-      tree.register = { mode = mode, paths = paths }
+      tree.shared.register = { mode = mode, paths = paths }
       tree:clear_marks()
-      tree:draw()
+      -- What was cut before can be in another one.
+      tree.draw_all(tree.shared)
     end
   end
 end
@@ -124,16 +121,54 @@ M.copy = pick_up("copy")
 M.cut = pick_up("move")
 
 function M.paste(tree)
-  local register = tree.register
+  local register = tree.shared.register
   if not register then
     return tree:notify("nothing to paste", vim.log.levels.INFO)
   end
-  local row = tree:current()
-  local dest = tree.root
-  if row then
-    dest = row.open and row.path or vim.fs.dirname(row.path)
+  tree:transfer(register.mode, register.paths, tree:destination())
+end
+
+-- Goes to the other pane, which can have been closed by itself.
+function M.switch_pane(tree)
+  local win = tree.other:window()
+  if win then
+    vim.api.nvim_set_current_win(win)
+  else
+    tree.other:show()
   end
-  tree:transfer(register.mode, register.paths, dest)
+end
+
+-- Calls `act` with the other pane and where the cursor of that one is.
+local function with_other(tree, act)
+  local other = tree.other
+  if not other:window() or not other.root then
+    return tree:notify("the other pane shows no directory", vim.log.levels.WARN)
+  end
+  if other:is_current() then
+    act(other, other:destination())
+  end
+end
+
+local function to_other(mode)
+  return function(tree)
+    with_other(tree, function(other, dest)
+      local paths = tree:targets()
+      if #paths > 0 then
+        tree:clear_marks()
+        tree:draw()
+        tree:transfer(mode, paths, dest, other)
+      end
+    end)
+  end
+end
+
+M.copy_to_other = to_other("copy")
+M.move_to_other = to_other("move")
+
+function M.sync_other(tree)
+  if tree.root then
+    tree.other:set_root(tree.root)
+  end
 end
 
 function M.mark(tree)
@@ -195,6 +230,9 @@ for _, name in ipairs({
   "copy",
   "cut",
   "paste",
+  "copy_to_other",
+  "move_to_other",
+  "sync_other",
   "mark",
   "system_open",
 }) do

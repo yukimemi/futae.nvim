@@ -7,6 +7,8 @@ local defaults = {
   width = 32,
   -- The floating window. Its size is a part of the screen.
   float = { width = 0.5, height = 0.8, border = "rounded" },
+  -- The two panes, as if they were one window.
+  panes = { width = 0.9, height = 0.8, border = "rounded" },
   icons = true, -- needs a Nerd Font; file icons come from nvim-web-devicons if installed
   follow = true, -- move to the current file when changing buffers
   -- false removes a key. A function gets the tree.
@@ -34,19 +36,39 @@ local defaults = {
     ["za"] = "toggle_hidden",
     ["<C-l>"] = "refresh",
     ["gx"] = "system_open",
+    -- Only with two panes.
+    ["<Tab>"] = "switch_pane",
+    ["gc"] = "copy_to_other",
+    ["gm"] = "move_to_other",
+    ["go"] = "sync_other",
     ["q"] = "close",
     ["?"] = "help",
   },
 }
 
-local tree
 local options = defaults
+-- The one at the side or floating, the two panes, and what all of them have in common.
+local tree, pair, shared
+-- Whether the panes were shown last, and not the tree.
+local resume_panes = false
+
+local function share()
+  shared = shared or require("futae.tree").share()
+  return shared
+end
 
 local function get()
-  if not tree then
-    tree = require("futae.tree").new(options)
-  end
+  tree = tree or require("futae.tree").new(options, share())
   return tree
+end
+
+local function get_pair()
+  pair = pair or require("futae.panes").new(options, share())
+  return pair
+end
+
+local function has_panes()
+  return pair ~= nil and #pair.left:windows() > 0
 end
 
 -- The file in the current window, if it is one.
@@ -62,30 +84,70 @@ local function is_below(path, root)
   return vim.startswith(path, root .. "/")
 end
 
+-- The directory to show, and the current file if it is in there.
+local function start_at(dir)
+  dir = dir and vim.fn.fnamemodify(vim.fs.normalize(dir), ":p") or vim.fn.getcwd()
+  local file = current_file()
+  return dir, file and is_below(file, dir) and file or nil
+end
+
 function M.setup(opts)
   options = vim.tbl_deep_extend("force", defaults, opts or {})
-  if tree then
-    M.stop()
-    tree = nil
-  end
+  M.stop()
+  tree, pair, shared = nil, nil, nil
+  resume_panes = false
 end
 
 -- Shows the tree of `opts.dir`, by default the working directory, and goes to the current file.
 -- With `opts.float` it is in a floating window, which closes when a file is opened from it.
 function M.open(opts)
   opts = opts or {}
-  local dir = opts.dir and vim.fn.fnamemodify(vim.fs.normalize(opts.dir), ":p") or vim.fn.getcwd()
-  local file = current_file()
-  get():show(dir, file and is_below(file, dir) and file or nil, opts.float or false)
+  if has_panes() then
+    pair.left:close()
+    if has_panes() then
+      return
+    end
+  end
+  local dir, file = start_at(opts.dir)
+  resume_panes = not get():show(dir, file, opts.float or false) and resume_panes
 end
 
+-- Shows two trees side by side, of `opts.left` and `opts.right`. By default the left one is that
+-- of the working directory, and goes to the current file; the right one is as it was left.
+function M.open_panes(opts)
+  opts = opts or {}
+  local win = tree and tree:window()
+  if win and tree:is_float(win) then
+    tree:close()
+    if tree:window() then
+      return
+    end
+  end
+  local left, file = start_at(opts.left)
+  local right = opts.right and start_at(opts.right) or nil
+  resume_panes = require("futae.panes").show(get_pair(), left, right, file) or resume_panes
+end
+
+function M.toggle_panes()
+  if has_panes() then
+    M.close()
+  else
+    M.open_panes()
+  end
+end
+
+-- Closes the panes, or else the tree.
 function M.close()
-  get():close()
+  if has_panes() then
+    pair.left:close()
+  else
+    get():close()
+  end
 end
 
 -- With `opts.float` a tree at the side becomes a floating one.
 function M.toggle(opts)
-  local win = get():window()
+  local win = not has_panes() and get():window()
   if win and (not (opts and opts.float) or get():is_float(win)) then
     M.close()
   else
@@ -93,10 +155,12 @@ function M.toggle(opts)
   end
 end
 
--- Shows the tree as it was left, or closes it.
+-- Shows the tree or the panes as they were left, or closes them.
 function M.resume()
-  if get():window() then
+  if has_panes() or get():window() then
     M.close()
+  elseif resume_panes then
+    require("futae.panes").show(get_pair())
   else
     get():show()
   end
@@ -104,12 +168,12 @@ end
 
 -- Whether a copy or another file operation is running.
 function M.busy()
-  return tree ~= nil and tree.client ~= nil and tree.client:busy()
+  return shared ~= nil and shared.client ~= nil and shared.client:busy()
 end
 
 function M.stop()
-  if tree and tree.client then
-    tree.client:stop()
+  if shared and shared.client then
+    shared.client:stop()
   end
 end
 
@@ -125,14 +189,14 @@ function M._entered()
 end
 
 function M._resized()
-  if tree then
-    tree:resize_floats()
+  for _, each in ipairs(shared and shared.trees or {}) do
+    each:resize_floats()
   end
 end
 
 function M._changed()
-  if tree and tree:window() then
-    tree:refresh()
+  if has_panes() or tree and tree:window() then
+    require("futae.tree").refresh_all(shared)
   end
 end
 

@@ -1,4 +1,5 @@
--- The tree in its window. One per Neovim, shown in any number of tab pages.
+-- A tree in its window, shown in any number of tab pages: the one at the side or floating, and two
+-- more as panes side by side.
 local actions = require("futae.actions")
 local names = require("futae.names")
 
@@ -30,72 +31,122 @@ local HELP = {
   toggle_hidden = "Show or hide hidden files",
   refresh = "Read the directories again",
   system_open = "Open with the default program",
-  close = "Close the tree",
+  switch_pane = "Go to the other pane",
+  copy_to_other = "Copy to the other pane, to where p would put it there",
+  move_to_other = "Move to the other pane, to where p would put it there",
+  sync_other = "Show this directory in the other pane",
+  close = "Close",
   help = "Show this list",
 }
 
-function Tree.new(opts)
-  return setmetatable({
+-- These keys are only there with two panes.
+local PAIRED = { switch_pane = true, copy_to_other = true, move_to_other = true, sync_other = true }
+
+-- What the trees have in common, so that files can be taken from one to another, and `u` in one
+-- undoes what was done in another.
+function Tree.share()
+  return {
+    trees = {},
+    hidden = false,
+    confirm_trash = true,
+    -- Counts what was moved, so that a question answered later can tell.
+    moves = 0,
+  }
+end
+
+function Tree.new(opts, shared)
+  local tree = setmetatable({
     opts = opts,
+    shared = shared,
     rows = {},
     open = {},
     marks = {},
-    hidden = false,
-    confirm_trash = true,
+    hidden = shared.hidden,
     asked = 0,
-    -- Counts what was moved, so that a question answered later can tell.
-    moves = 0,
   }, Tree)
+  table.insert(shared.trees, tree)
+  return tree
 end
 
-function Tree:notify(message, level)
+local function notify(message, level)
   vim.notify("futae: " .. message, level or vim.log.levels.ERROR)
 end
 
--- `done` makes it a file operation. Returns whether it was sent.
-function Tree:request(method, params, callback, done)
+function Tree:notify(message, level)
+  notify(message, level)
+end
+
+-- Whether the names are edited in one of the trees.
+local function is_editing(shared)
+  return vim.iter(shared.trees):any(function(tree)
+    return tree.names ~= nil
+  end)
+end
+
+-- Reads all trees again. `tree` goes to `reveal`.
+function Tree.refresh_all(shared, tree, reveal)
+  for _, each in ipairs(shared.trees) do
+    each:read(each == tree and reveal or nil)
+  end
+end
+
+local move_all
+
+local function start_client(opts, shared)
+  return require("futae.client").start(opts, {
+    finished = function(report)
+      shared.progress = nil
+      move_all(shared, report.moved)
+      for _, message in ipairs(report.errors) do
+        notify(message)
+      end
+    end,
+    progress = function(progress)
+      shared.progress = progress
+      for _, tree in ipairs(shared.trees) do
+        tree:draw_title()
+      end
+    end,
+    exit = notify,
+  }, function(hello)
+    if not shared.greeted then
+      shared.greeted = true
+      shared.hidden = hello.hidden
+      shared.confirm_trash = hello.confirm_trash
+      if hello.hidden then
+        for _, tree in ipairs(shared.trees) do
+          tree.hidden = true
+        end
+        Tree.refresh_all(shared)
+      end
+    end
+  end)
+end
+
+-- `done` makes it a file operation. The cursor of `into`, by default this tree, goes to what it
+-- made. Returns whether it was sent.
+function Tree:request(method, params, callback, done, into)
+  local shared = self.shared
   -- One that was asked for before, as by a question still open, would move files away from the
   -- names being edited.
-  if done and self.names and method ~= "rename_all" then
+  if done and is_editing(shared) and method ~= "rename_all" then
     self:notify(("no %s while the names are edited"):format(method), vim.log.levels.WARN)
     return false
   end
-  local client = self.client
+  local client = shared.client
   if not client or client.dead then
     local err
-    client, err = require("futae.client").start(self.opts, {
-      finished = function(report)
-        self.progress = nil
-        self:moved(report.moved)
-        for _, message in ipairs(report.errors) do
-          self:notify(message)
-        end
-        self:refresh(report.focus)
-      end,
-      progress = function(progress)
-        self.progress = progress
-        self:draw_title()
-      end,
-      exit = function(message)
-        self:notify(message)
-      end,
-    }, function(hello)
-      if not self.greeted then
-        self.greeted = true
-        self.hidden = hello.hidden
-        self.confirm_trash = hello.confirm_trash
-        if hello.hidden then
-          self:refresh()
-        end
-      end
-    end)
+    client, err = start_client(self.opts, shared)
     if not client then
       self:notify(err)
       return false
     end
-    self.client = client
+    shared.client = client
   end
-  client:request(method, params, callback, done)
+  client:request(method, params, callback, done and function(report)
+    Tree.refresh_all(shared, into or self, report.focus)
+    done(report)
+  end)
   return true
 end
 
@@ -103,25 +154,32 @@ end
 -- tree being read again, the path of a row can be that of another file. `since` is `moves` when
 -- the paths in hand were taken, as by a question asked then.
 function Tree:is_current(since)
-  local client = self.renaming and self.renaming.writing
+  local shared = self.shared
+  if is_editing(shared) then
+    self:notify("nothing done, as the names are edited", vim.log.levels.WARN)
+    return false
+  end
+  local client = shared.renaming and shared.renaming.writing
   if client and not client.dead then
     self:notify("still renaming; try again when it is done", vim.log.levels.WARN)
     return false
   end
   if client then
     -- It exited without saying what it renamed, so what was marked or cut can be another file now.
-    self.renaming = nil
-    self.unread = self.asked + 1
-    self.moves = self.moves + 1
-    self.marks = {}
-    self.register = nil
+    shared.renaming = nil
+    shared.moves = shared.moves + 1
+    shared.register = nil
+    for _, tree in ipairs(shared.trees) do
+      tree.unread = tree.asked + 1
+      tree.marks = {}
+    end
   end
   if self.unread then
     self:refresh()
     self:notify("the tree is being read again; try again when it is shown", vim.log.levels.WARN)
     return false
   end
-  if since and since ~= self.moves then
+  if since and since ~= shared.moves then
     self:notify("files were moved meanwhile; nothing done", vim.log.levels.WARN)
     return false
   end
@@ -139,8 +197,10 @@ function Tree:operate(method, params, done)
   end, done or function() end)
 end
 
-function Tree:transfer(mode, paths, dest, conflict)
-  local moves = self.moves
+-- `into` is the tree `dest` is shown in, by default this one.
+function Tree:transfer(mode, paths, dest, into, conflict)
+  local shared = self.shared
+  local moves = shared.moves
   local params = { mode = mode, sources = paths, dest = dest, conflict = conflict }
   self:request("transfer", params, function(err, result)
     if err then
@@ -162,17 +222,26 @@ function Tree:transfer(mode, paths, dest, conflict)
       }, function(answer)
         -- The answer can come after a rename moved something else to `dest`.
         if answer and self:is_current(moves) then
-          self:transfer(mode, paths, dest, answer[1])
+          self:transfer(mode, paths, dest, into, answer[1])
         end
       end)
     end
   end, function(report)
     -- What was moved is no longer where the register says.
-    if mode == "move" and report.done > 0 and self.register and self.register.paths == paths then
-      self.register = nil
-      self:draw()
+    if mode == "move" and report.done > 0 and shared.register and shared.register.paths == paths then
+      shared.register = nil
+      Tree.draw_all(shared)
     end
-  end)
+  end, into)
+end
+
+-- Where `p` puts files: next to the cursor, or into the directory it is on if that is open.
+function Tree:destination()
+  local row = self:current()
+  if row then
+    return row.open and row.path or vim.fs.dirname(row.path)
+  end
+  return self.root
 end
 
 -- The window in the current tab page, also while the names are edited in it.
@@ -185,23 +254,39 @@ function Tree:window()
   end
 end
 
+-- The one of `window`, and that of the other pane if there is one.
+function Tree:windows()
+  local wins = { self:window() }
+  wins[#wins + 1] = self.other and self.other:window()
+  return wins
+end
+
 function Tree:is_float(win)
   return vim.api.nvim_win_get_config(win).relative ~= ""
 end
 
--- In the middle of the screen.
+-- In the middle of the screen, or one half of that for a pane.
 function Tree:float_config()
-  local opts = self.opts.float
+  local opts = self.pair and self.opts.panes or self.opts.float
   local lines = vim.o.lines - vim.o.cmdheight
-  -- The border is around it.
-  local width = math.max(math.floor(vim.o.columns * opts.width) - 2, 1)
+  local width = math.floor(vim.o.columns * opts.width)
   local height = math.max(math.floor(lines * opts.height) - 2, 1)
+  local col = math.max(math.floor((vim.o.columns - width) / 2), 0)
+  if self.pair then
+    local left = math.floor(width / 2)
+    if self == self.pair.left then
+      width = left
+    else
+      col, width = col + left, width - left
+    end
+  end
   return {
     relative = "editor",
-    width = width,
+    -- The border is around it.
+    width = math.max(width - 2, 1),
     height = height,
     row = math.max(math.floor((lines - height) / 2) - 1, 0),
-    col = math.max(math.floor((vim.o.columns - width) / 2) - 1, 0),
+    col = col,
     border = opts.border,
     -- Below the ones that ask for a name.
     zindex = 40,
@@ -218,7 +303,7 @@ function Tree:resize_floats()
 end
 
 -- Options of a window belong to the buffer in it as well, so each buffer needs them.
-local function dress(win)
+function Tree:dress(win)
   for name, value in pairs({
     winfixwidth = true,
     winfixbuf = true,
@@ -232,6 +317,8 @@ local function dress(win)
     wrap = false,
     list = false,
     spell = false,
+    -- Tells which pane the keys go to.
+    winhighlight = self.pair and "WinBar:Title,WinBarNC:Comment" or "",
   }) do
     vim.wo[win][0][name] = value
   end
@@ -240,8 +327,21 @@ end
 function Tree:put(win, buf)
   vim.wo[win][0].winfixbuf = false
   vim.api.nvim_win_set_buf(win, buf)
-  dress(win)
+  self:dress(win)
 end
+
+-- The keys of this tree, with what they do.
+function Tree:keys()
+  local keys = {}
+  for lhs, name in pairs(self.opts.keys) do
+    if name and (self.pair or not PAIRED[name]) then
+      keys[lhs] = name
+    end
+  end
+  return keys
+end
+
+local VISUAL = { trash = true, copy = true, cut = true, copy_to_other = true, move_to_other = true }
 
 function Tree:_create_buffer()
   local buf = vim.api.nvim_create_buf(false, true)
@@ -249,24 +349,25 @@ function Tree:_create_buffer()
   vim.bo[buf].bufhidden = "hide"
   vim.bo[buf].modifiable = false
   vim.bo[buf].filetype = "futae"
-  for lhs, name in pairs(self.opts.keys) do
-    if name then
-      local action = type(name) == "function" and name or actions[name]
-      local modes = (name == "trash" or name == "copy" or name == "cut") and { "n", "x" } or "n"
-      vim.keymap.set(modes, lhs, function()
-        action(self)
-      end, { buffer = buf, nowait = true, silent = true, desc = "futae: " .. (HELP[name] or "custom") })
-    end
+  for lhs, name in pairs(self:keys()) do
+    local action = type(name) == "function" and name or actions[name]
+    vim.keymap.set(VISUAL[name] and { "n", "x" } or "n", lhs, function()
+      action(self)
+    end, { buffer = buf, nowait = true, silent = true, desc = "futae: " .. (HELP[name] or "custom") })
   end
 end
 
 -- `float` is where to show it: in a floating window, at the side, or if nil as the last time.
+-- Returns whether it is shown.
 function Tree:show(root, reveal, float)
-  if not names.stop(self) then
-    return
+  -- No tree is read while the names are edited in one.
+  for _, tree in ipairs(self.shared.trees) do
+    if not names.stop(tree) then
+      return false
+    end
   end
   if float == nil then
-    float = self.float or false
+    float = self.pair ~= nil or self.float or false
   end
   if not self.buf or not vim.api.nvim_buf_is_valid(self.buf) then
     self:_create_buffer()
@@ -283,15 +384,38 @@ function Tree:show(root, reveal, float)
       win = -1,
       width = self.opts.width,
     })
-    dress(win)
+    self:dress(win)
   else
     vim.api.nvim_set_current_win(win)
   end
   self:draw_title()
   self:refresh(reveal, root or self.root or vim.fn.getcwd())
+  return true
+end
+
+-- Closes both panes.
+function Tree:close_pair()
+  local pair, wins = self.pair, self:windows()
+  if #wins == 0 or not names.stop(self) or not names.stop(self.other) then
+    return
+  end
+  local current = vim.api.nvim_get_current_win()
+  if vim.tbl_contains(wins, current) then
+    pair.active = current == pair.left:window() and pair.left or pair.right
+    -- Neovim would go to the window before, which is the other pane.
+    if vim.tbl_contains(vim.api.nvim_tabpage_list_wins(0), pair.back) then
+      vim.api.nvim_set_current_win(pair.back)
+    end
+  end
+  for _, win in ipairs(wins) do
+    vim.api.nvim_win_close(win, false)
+  end
 end
 
 function Tree:close()
+  if self.pair then
+    return self:close_pair()
+  end
   local win = self:window()
   if not win or not names.stop(self) then
     return
@@ -318,12 +442,37 @@ function Tree:set_open(row, open)
   self:refresh()
 end
 
+-- Whether one of the directories is in the other.
+local function overlap(one, other)
+  one = vim.fs.normalize(one, { expand_env = false }):gsub("/$", "") .. "/"
+  other = vim.fs.normalize(other, { expand_env = false }):gsub("/$", "") .. "/"
+  return vim.startswith(one, other) or vim.startswith(other, one)
+end
+
 -- Reads the directories again, of `root` if given. The cursor stays on its file, or goes to
--- `reveal`. `self.root` changes only with the rows that go with it, so that nothing acts on rows
--- of one directory as if they were in another.
+-- `reveal`. Other trees with the same directories are read too: futae refuses to change a directory
+-- that was replaced since it was last read, so none may be left with what was there before.
 function Tree:refresh(reveal, root)
-  -- The names being edited belong to the rows as they are. The tree is read again afterwards.
-  if self.names or not (root or self.wanted_root or self.root) or not self.buf then
+  self:read(reveal, root)
+  local dir = self.wanted_root or self.root
+  for _, tree in ipairs(self.shared.trees) do
+    local other = tree.wanted_root or tree.root
+    if tree ~= self and dir and other and overlap(dir, other) then
+      if tree.buf and #vim.fn.win_findbuf(tree.buf) > 0 then
+        tree:read()
+      else
+        -- It is read when it is shown.
+        tree.unread = tree.asked + 1
+      end
+    end
+  end
+end
+
+-- `refresh` of this tree alone. `self.root` changes only with the rows that go with it, so that
+-- nothing acts on rows of one directory as if they were in another.
+function Tree:read(reveal, root)
+  -- The names being edited belong to the rows as they are. The trees are read again afterwards.
+  if is_editing(self.shared) or not (root or self.wanted_root or self.root) or not self.buf then
     return
   end
   self.asked = self.asked + 1
@@ -394,13 +543,20 @@ function Tree:draw_title()
     return
   end
   local title = self.root and vim.fn.fnamemodify(self.root, ":~") or ""
-  if self.progress then
-    local total = math.max(self.progress.total, 1)
-    title = ("%d%% %s"):format(math.floor(self.progress.done * 100 / total), self.progress.current)
+  local progress = self.shared.progress
+  if progress then
+    local total = math.max(progress.total, 1)
+    title = ("%d%% %s"):format(math.floor(progress.done * 100 / total), progress.current)
   end
-  local winbar = "%#Title#%<" .. title:gsub("%%", "%%%%")
+  local winbar = (self.pair and "%<" or "%#Title#%<") .. title:gsub("%%", "%%%%")
   for _, win in ipairs(vim.fn.win_findbuf(self.buf)) do
     vim.wo[win][0].winbar = winbar
+  end
+end
+
+function Tree.draw_all(shared)
+  for _, tree in ipairs(shared.trees) do
+    tree:draw()
   end
 end
 
@@ -410,8 +566,9 @@ function Tree:draw()
     return
   end
   local cut = {}
-  if self.register and self.register.mode == "move" then
-    for _, path in ipairs(self.register.paths) do
+  local register = self.shared.register
+  if register and register.mode == "move" then
+    for _, path in ipairs(register.paths) do
       cut[path] = true
     end
   end
@@ -532,29 +689,27 @@ local function key(name)
   return vim.o.fileignorecase and vim.fn.tolower(name) or name
 end
 
-local function file_window(command)
-  if command == "tabedit" then
-    return
-  end
+-- The window used last that files can be opened in. `candidates` are tried before any other.
+function Tree.file_window(candidates)
+  local wins = vim.api.nvim_tabpage_list_wins(0)
   local function usable(win)
-    return win ~= 0
-      and vim.api.nvim_win_is_valid(win)
+    return vim.tbl_contains(wins, win)
       and vim.api.nvim_win_get_config(win).relative == ""
       and vim.bo[vim.api.nvim_win_get_buf(win)].buftype == ""
       and not vim.wo[win].winfixbuf
   end
-  local target = vim.fn.win_getid(vim.fn.winnr("#"))
-  if usable(target) then
-    return target
-  end
-  return vim.iter(vim.api.nvim_tabpage_list_wins(0)):find(usable)
+  return vim.iter(candidates):find(usable) or vim.iter(wins):find(usable)
 end
 
 -- Opens a file in the window used last, but never in the tree or one like a terminal. A floating
 -- tree would cover it, so that is closed.
 function Tree:edit(path, command)
-  local tree_win = self:window()
-  local target = file_window(command)
+  local tree_win, wins = self:window(), self:windows()
+  local target
+  if command ~= "tabedit" then
+    -- Between two panes the window before is the other one.
+    target = Tree.file_window({ vim.fn.win_getid(vim.fn.winnr("#")), self.pair and self.pair.from })
+  end
   if not self:is_float(tree_win) then
     return self:open_file(path, command, target, tree_win)
   end
@@ -583,8 +738,13 @@ function Tree:edit(path, command)
     end
   end
   if shown then
+    if self.pair then
+      self.pair.active = self
+    end
     self.float = true
-    vim.api.nvim_win_close(tree_win, false)
+    for _, win in ipairs(wins) do
+      vim.api.nvim_win_close(win, false)
+    end
   else
     vim.api.nvim_set_current_win(tree_win)
   end
@@ -720,7 +880,7 @@ local function make_room(buf, name, moving)
   return true
 end
 
-local function move_buffers(tree, moved)
+local function move_buffers(moved)
   -- The new names, by buffer.
   local moving = {}
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
@@ -739,7 +899,7 @@ local function move_buffers(tree, moved)
     if other then
       moving[buf] = nil
       local message = "%s and %s are one buffer name here, so the buffer of %s keeps its old name"
-      tree:notify(message:format(moving[other], new, vim.api.nvim_buf_get_name(buf)), vim.log.levels.WARN)
+      notify(message:format(moving[other], new, vim.api.nvim_buf_get_name(buf)), vim.log.levels.WARN)
     else
       claimed[key(new)] = buf
     end
@@ -753,7 +913,7 @@ local function move_buffers(tree, moved)
         moving[buf] = nil
         again = true
         local message = "%s is open with unsaved changes, so the buffer of %s keeps its old name"
-        tree:notify(message:format(new, vim.api.nvim_buf_get_name(buf)), vim.log.levels.WARN)
+        notify(message:format(new, vim.api.nvim_buf_get_name(buf)), vim.log.levels.WARN)
       end
     end
   end
@@ -782,13 +942,13 @@ local function move_buffers(tree, moved)
   end
 end
 
--- Lets the tree and open buffers follow what was moved or renamed.
-function Tree:moved(moved)
+-- Lets the trees and open buffers follow what was moved or renamed.
+function move_all(shared, moved)
   if #moved == 0 then
     return
   end
   moved = normalized(moved)
-  self.moves = self.moves + 1
+  shared.moves = shared.moves + 1
   local function follow_all(paths)
     local new = {}
     for path, value in pairs(paths) do
@@ -796,21 +956,23 @@ function Tree:moved(moved)
     end
     return new
   end
-  self.open = follow_all(self.open)
-  self.marks = follow_all(self.marks)
-  if self.register then
+  for _, tree in ipairs(shared.trees) do
+    tree.open = follow_all(tree.open)
+    tree.marks = follow_all(tree.marks)
+    tree.root = tree.root and follow_native(tree.root, moved)
+    -- The rows are where things were until the tree is read after this.
+    tree.unread = tree.unread or tree.asked + 1
+  end
+  if shared.register then
     -- In place, as `transfer` recognizes the register by its table.
-    for ix, path in ipairs(self.register.paths) do
-      self.register.paths[ix] = follow_native(path, moved)
+    for ix, path in ipairs(shared.register.paths) do
+      shared.register.paths[ix] = follow_native(path, moved)
     end
   end
-  self.root = self.root and follow_native(self.root, moved)
-  -- The rows are where things were until the tree is read after this.
-  self.unread = self.unread or self.asked + 1
   -- Their autocommands can fail; what was moved still has to be read again and reported.
-  local ok, err = pcall(move_buffers, self, moved)
+  local ok, err = pcall(move_buffers, moved)
   if not ok then
-    self:notify("open buffers could not all follow what was moved: " .. tostring(err))
+    notify("open buffers could not all follow what was moved: " .. tostring(err))
   end
 end
 
@@ -835,10 +997,8 @@ end
 
 function Tree:help()
   local keys = {}
-  for lhs, name in pairs(self.opts.keys) do
-    if name then
-      keys[#keys + 1] = ("  %-8s %s"):format(lhs, HELP[name] or "custom")
-    end
+  for lhs, name in pairs(self:keys()) do
+    keys[#keys + 1] = ("  %-8s %s"):format(lhs, HELP[name] or "custom")
   end
   table.sort(keys)
   local buf = vim.api.nvim_create_buf(false, true)
