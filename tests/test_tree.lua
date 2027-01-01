@@ -138,6 +138,9 @@ T["copies paths and names to the clipboard"] = function()
   wait_for({ "" })
   eq(copied("yd"), path("empty"))
   eq(copied("yp"), nil)
+  futae.open({ dir = root .. "/dir/資料" })
+  wait_for({ "  議事録.txt" })
+  eq(copied("yd"), path("dir/資料"))
   vim.g.clipboard = nil
 end
 

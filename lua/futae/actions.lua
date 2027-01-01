@@ -124,13 +124,14 @@ M.cut = pick_up("move")
 local function copy_text(modifier)
   return function(tree)
     local paths = tree:selected()
+    local path_modifier = modifier
     if #paths == 0 and modifier == ":h" then
       -- An empty directory has a path too.
-      paths, modifier = { tree.root }, ""
+      paths, path_modifier = { tree.root }, ""
     end
     local lines, seen = {}, {}
     for _, path in ipairs(paths) do
-      local line = vim.fn.fnamemodify(path, modifier)
+      local line = vim.fn.fnamemodify(path, path_modifier)
       if vim.fn.has("win32") == 1 then
         line = line:gsub("/", "\\")
       end
