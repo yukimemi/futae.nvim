@@ -40,6 +40,7 @@ Keys that open the tree go in the plugin's `init.lua` hook (`rvpm edit yukimemi/
 ```lua
 vim.keymap.set("n", "<up>", "<cmd>FutaeToggle<cr>", { desc = "File tree" })
 vim.keymap.set("n", "<s-up>", "<cmd>FutaeFloat<cr>", { desc = "Floating file tree" })
+vim.keymap.set("n", "<s-down>", "<cmd>FutaePanes<cr>", { desc = "Two file trees" })
 vim.keymap.set("n", "<c-up>", "<cmd>FutaeResume<cr>", { desc = "File tree as it was left" })
 ```
 
@@ -50,10 +51,11 @@ Or with [lazy.nvim](https://github.com/folke/lazy.nvim):
   "yukimemi/futae.nvim",
   dependencies = { "nvim-tree/nvim-web-devicons" }, -- optional
   opts = {},
-  cmd = { "Futae", "FutaeToggle", "FutaeFloat", "FutaeResume" },
+  cmd = { "Futae", "FutaeToggle", "FutaeFloat", "FutaePanes", "FutaeResume" },
   keys = {
     { "<up>", "<cmd>FutaeToggle<cr>", desc = "File tree" },
     { "<s-up>", "<cmd>FutaeFloat<cr>", desc = "Floating file tree" },
+    { "<s-down>", "<cmd>FutaePanes<cr>", desc = "Two file trees" },
     { "<c-up>", "<cmd>FutaeResume<cr>", desc = "File tree as it was left" },
   },
 }
@@ -62,7 +64,8 @@ Or with [lazy.nvim](https://github.com/folke/lazy.nvim):
 - `:Futae [dir]` shows the tree of a directory, by default the working directory, and goes to the current file.
 - `:FutaeToggle` does that, or closes the tree.
 - `:FutaeFloat` does the same in a floating window. It closes when a file is opened from it.
-- `:FutaeResume` shows the tree as it was left, or closes it.
+- `:FutaePanes` shows two trees side by side in floating windows, or closes them: the working directory on the left, and on the right what was there last. `:FutaePanes [left] [right]` shows other directories. They close when a file is opened.
+- `:FutaeResume` shows the tree or the two panes as they were left, or closes them.
 
 ## Keys
 
@@ -82,7 +85,17 @@ Or with [lazy.nvim](https://github.com/folke/lazy.nvim):
 | `gx` | Open with the default program |
 | `q` `?` | Close, show these keys |
 
-`yy`, `dd` and `D` act on the marked files, on a visual range, or on the file under the cursor. New and pasted files go next to the cursor, or into the directory it is on if that is open.
+With two panes, as in futae:
+
+| Key | |
+|---|---|
+| `<Tab>` | Go to the other pane |
+| `gc` `gm` | Copy or move to the other pane |
+| `go` | Show this directory in the other pane |
+
+`gc` and `gm` put files where `p` would in the other pane: next to its cursor, or into the directory it is on if that is open. What was picked up with `yy` or `dd` can be pasted in any of the trees, and `u` undoes the last operation of all of them.
+
+`yy`, `dd`, `gc`, `gm` and `D` act on the marked files, on a visual range, or on the file under the cursor. New and pasted files go next to the cursor, or into the directory it is on if that is open.
 
 `R` turns the tree into a buffer with only the names to edit, with all of Neovim's own keys. `:w` renames, and shows the tree again; `<Esc>` goes back if nothing was changed, and `:e!` takes changes back. Keep one line per file. Names can be swapped, and a directory renamed together with what is in it. One `u` in the tree brings all of them back.
 
@@ -100,6 +113,8 @@ require("futae").setup({
   width = 32,
   -- The floating window. Its size is a part of the screen.
   float = { width = 0.5, height = 0.8, border = "rounded" },
+  -- The two panes, as if they were one window.
+  panes = { width = 0.9, height = 0.8, border = "rounded" },
   icons = true, -- needs a Nerd Font; file icons come from nvim-web-devicons if installed
   follow = true, -- move to the current file when changing buffers
   keys = {}, -- added to the ones above; false removes one

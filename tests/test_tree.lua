@@ -73,6 +73,10 @@ local function answer(name, reply)
   end
 end
 
+local function name_of(buf)
+  return vim.fs.normalize(vim.api.nvim_buf_get_name(buf)):sub(#root + 2)
+end
+
 local CLOSED = { "▸ dir", "  a.txt", "  b.txt" }
 
 T["opens, closes and shows where the current file is"] = function()
@@ -155,6 +159,255 @@ T["floats over the windows, and closes when a file is opened"] = function()
     file = vim.api.nvim_get_current_win()
   end
   eq(messages, {})
+end
+
+-- Waits for the lines of both panes, the left one first.
+local function pane_lines(expected)
+  local function get()
+    local found = {}
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      local config = vim.api.nvim_win_get_config(win)
+      if config.relative ~= "" then
+        local buf = vim.api.nvim_win_get_buf(win)
+        found[#found + 1] = { config.col, vim.api.nvim_buf_get_lines(buf, 0, -1, false) }
+      end
+    end
+    table.sort(found, function(one, other)
+      return one[1] < other[1]
+    end)
+    return vim.tbl_map(function(pane)
+      return pane[2]
+    end, found)
+  end
+  vim.wait(5000, function()
+    return vim.deep_equal(get(), expected) and not futae.busy()
+  end, 10)
+  -- Equal lines can still be read once more.
+  vim.wait(100)
+  eq(get(), expected)
+end
+
+local DIR = { "▸ 資料", "  c.txt" }
+
+T["copies and moves to the other pane"] = function()
+  vim.cmd.edit(vim.fn.fnameescape(root .. "/a.txt"))
+  local buf = vim.api.nvim_get_current_buf()
+  vim.cmd.FutaePanes({ args = { root, root .. "/dir" } })
+  pane_lines({ CLOSED, DIR })
+  -- On the file it came from. What is made is under the cursor of the other pane.
+  eq(vim.api.nvim_win_get_cursor(0)[1], 2)
+  press("gc")
+  pane_lines({ CLOSED, { "▸ 資料", "  a.txt", "  c.txt" } })
+  eq(vim.api.nvim_win_get_cursor(0)[1], 2)
+  press("<Tab>")
+  eq({ vim.api.nvim_get_current_line(), vim.fn.readfile(root .. "/dir/a.txt") }, { "  a.txt", { "a.txt" } })
+  -- Into the directory the cursor is on if it is open.
+  press("ggl")
+  local open = { "▾ 資料", "    議事録.txt", "  a.txt", "  c.txt" }
+  pane_lines({ CLOSED, open })
+  press("gg<Tab>ggjVjgm")
+  pane_lines({ { "▸ dir" }, { "▾ 資料", "    a.txt", "    b.txt", "    議事録.txt", "  a.txt", "  c.txt" } })
+  eq(name_of(buf), "dir/資料/a.txt")
+  -- Undone from the other pane.
+  press("<Tab>u")
+  pane_lines({ CLOSED, open })
+  eq(name_of(buf), "a.txt")
+  eq(messages, {})
+end
+
+T["asks about names taken in the other pane"] = function()
+  vim.fn.writefile({ "other" }, root .. "/dir/b.txt")
+  futae.open_panes({ left = root, right = root .. "/dir" })
+  pane_lines({ CLOSED, { "▸ 資料", "  b.txt", "  c.txt" } })
+  answer("select", { "keep_both" })
+  press("Ggc")
+  pane_lines({ CLOSED, { "▸ 資料", "  b (1).txt", "  b.txt", "  c.txt" } })
+  press("<Tab>")
+  eq(vim.api.nvim_get_current_line(), "  b (1).txt")
+end
+
+for _, keys in ipairs({ "gc", "gm" }) do
+  T[keys .. " ignores a conflict answer after setup"] = function()
+    vim.fn.writefile({ "other" }, root .. "/dir/b.txt")
+    futae.open_panes({ left = root, right = root .. "/dir" })
+    pane_lines({ CLOSED, { "▸ 資料", "  b.txt", "  c.txt" } })
+
+    local original, reply = vim.ui.select, nil
+    vim.ui.select = function(_, _, callback)
+      reply = callback
+    end
+    press("G" .. keys)
+    local prompted = vim.wait(5000, function()
+      return reply ~= nil
+    end, 10)
+    vim.ui.select = original
+    assert(prompted, "expected a transfer conflict")
+
+    futae.setup({ bin = bin, icons = false, width = 20 })
+    futae.open({ dir = root })
+    wait_for(CLOSED)
+
+    local client = require("futae.client")
+    local start, restarted = client.start, nil
+    client.start = function(...)
+      local instance, err = start(...)
+      restarted = instance
+      return instance, err
+    end
+    local answered, err = pcall(reply, { "keep_both" })
+    client.start = start
+    if restarted then
+      restarted:stop()
+    end
+    assert(answered, err)
+    assert(not restarted, "the discarded tree started another futae process")
+    eq(messages, {})
+  end
+end
+
+T["what is cut in one pane is pasted in the other"] = function()
+  futae.open_panes({ left = root, right = root .. "/dir" })
+  pane_lines({ CLOSED, DIR })
+  press("ggjdd<Tab>Gp")
+  pane_lines({ { "▸ dir", "  b.txt" }, { "▸ 資料", "  a.txt", "  c.txt" } })
+  -- Also in the tree at the side.
+  press("yy")
+  futae.open({ dir = root })
+  wait_for({ "▸ dir", "  b.txt" })
+  eq(#vim.api.nvim_tabpage_list_wins(0), 2)
+  press("Gp")
+  wait_for({ "▸ dir", "  a.txt", "  b.txt" })
+  eq(messages, {})
+end
+
+T["panes open files in the window used last, and close"] = function()
+  vim.cmd.edit(root .. "/b.txt")
+  vim.cmd.split()
+  local last = vim.api.nvim_get_current_win()
+  vim.cmd.wincmd("j")
+  vim.cmd.wincmd("k")
+  for _, keys in ipairs({ "ggj<CR>", "<Tab><Tab>ggj<CR>" }) do
+    vim.cmd.enew()
+    futae.open_panes({ left = root, right = root .. "/dir" })
+    pane_lines({ CLOSED, DIR })
+    press(keys)
+    eq({ name_of(0), vim.api.nvim_get_current_win() }, { "a.txt", last })
+    eq(#vim.api.nvim_tabpage_list_wins(0), 2)
+  end
+  vim.cmd("silent! only!")
+  eq(messages, {})
+end
+
+T["panes close together and come back as they were left"] = function()
+  vim.cmd.split()
+  local before = vim.api.nvim_get_current_win()
+  vim.cmd.cd(vim.fn.fnameescape(root))
+  vim.cmd.FutaePanes()
+  pane_lines({ CLOSED, CLOSED })
+  press("<Tab>ggl")
+  local open = { "▾ dir", "  ▸ 資料", "    c.txt", "  a.txt", "  b.txt" }
+  pane_lines({ CLOSED, open })
+  press("go")
+  press("Gq")
+  eq({ vim.api.nvim_get_current_win(), #vim.api.nvim_tabpage_list_wins(0) }, { before, 2 })
+  vim.cmd.FutaeResume()
+  pane_lines({ CLOSED, open })
+  eq(lines(), open)
+  -- One that was closed by itself.
+  vim.cmd.close()
+  press("gc")
+  eq(#messages, 1)
+  press("<Tab>")
+  pane_lines({ CLOSED, open })
+  vim.cmd.FutaePanes()
+  eq(#vim.api.nvim_tabpage_list_wins(0), 2)
+  vim.cmd("silent! only!")
+  vim.cmd.cd("-")
+end
+
+T["nothing happens in the other trees while names are edited in one"] = function()
+  futae.open_panes({ left = root, right = root .. "/dir" })
+  pane_lines({ CLOSED, DIR })
+  local right = vim.iter(vim.api.nvim_tabpage_list_wins(0)):find(function(win)
+    return vim.api.nvim_win_get_config(win).relative ~= "" and win ~= vim.api.nvim_get_current_win()
+  end)
+  local left = vim.api.nvim_get_current_win()
+  press("R")
+  vim.api.nvim_buf_set_lines(0, 1, 2, false, { "x.txt" })
+  vim.api.nvim_set_current_win(right)
+  for count, keys in ipairs({ "gm", "R", "u" }) do
+    press("G" .. keys)
+    eq(#messages, count)
+  end
+  -- They are not lost either.
+  futae.open({ dir = root })
+  eq({ #messages, #vim.api.nvim_tabpage_list_wins(0) }, { 4, 3 })
+  vim.api.nvim_set_current_win(left)
+  vim.cmd.write()
+  pane_lines({ { "▸ dir", "  b.txt", "  x.txt" }, DIR })
+  eq(#messages, 4)
+end
+
+T["the other pane can be used at once after names were written"] = function()
+  vim.fn.mkdir(root .. "/other")
+  for _, write in ipairs({ "write", "wq" }) do
+    futae.open_panes({ left = root .. "/dir", right = root .. "/other" })
+    pane_lines({ DIR, { "" } })
+    press("R")
+    vim.api.nvim_buf_set_lines(0, 1, 2, false, { "x.txt" })
+    vim.cmd(write)
+    vim.wait(300)
+    if write == "write" then
+      press("<Tab>")
+    end
+    answer("input", "new.txt")
+    press("a")
+    vim.wait(5000, function()
+      return vim.uv.fs_stat(root .. "/other/new.txt") ~= nil and not futae.busy()
+    end, 10)
+    eq({ messages, vim.fn.readdir(root .. "/other") }, { {}, { "new.txt" } })
+    vim.fn.delete(root .. "/other/new.txt")
+    vim.fn.rename(root .. "/dir/x.txt", root .. "/dir/c.txt")
+    futae.close()
+  end
+end
+
+T["what was shown last comes back, also beside the tree"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  futae.open_panes({ left = root, right = root })
+  pane_lines({ CLOSED, CLOSED })
+  -- Closed before it shows the directory it was told to.
+  press("gg.")
+  vim.cmd.FutaeResume()
+  eq(#vim.api.nvim_tabpage_list_wins(0), 2)
+  vim.cmd.FutaeResume()
+  pane_lines({ DIR, CLOSED })
+  press("go")
+  pane_lines({ DIR, DIR })
+  futae.open({ dir = root })
+  eq(#vim.api.nvim_tabpage_list_wins(0), 2)
+  vim.cmd.FutaeResume()
+  eq({ #vim.api.nvim_tabpage_list_wins(0), vim.bo.filetype }, { 1, "" })
+end
+
+T["setup closes what was shown with the options from before"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  vim.cmd("only!")
+  futae.open_panes({ left = root, right = root .. "/dir" })
+  pane_lines({ CLOSED, DIR })
+  press("R")
+  vim.api.nvim_buf_set_lines(0, 1, 2, false, { "x.txt" })
+  futae.setup({ bin = bin, icons = false, width = 20 })
+  eq({ #messages, lines()[2], #vim.api.nvim_tabpage_list_wins(0) }, { 1, "x.txt", 3 })
+  vim.cmd("edit!")
+  futae.setup({ bin = bin, icons = false, width = 20 })
+  eq({ #vim.api.nvim_tabpage_list_wins(0), vim.bo.filetype, vim.wo.winfixbuf }, { 1, "", false })
+  vim.cmd.vsplit()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  eq(vim.api.nvim_win_get_width(0), 20)
 end
 
 T["a floating tree opens files where there is no window for them"] = function()
@@ -489,10 +742,6 @@ local function edit(names)
   press("R")
   eq(vim.bo.filetype, "futae-names")
   vim.api.nvim_buf_set_lines(0, 0, -1, false, names)
-end
-
-local function name_of(buf)
-  return vim.fs.normalize(vim.api.nvim_buf_get_name(buf)):sub(#root + 2)
 end
 
 T["edited names are renamed when written"] = function()

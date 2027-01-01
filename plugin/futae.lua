@@ -16,9 +16,18 @@ vim.api.nvim_create_user_command("FutaeFloat", function()
   require("futae").toggle({ float = true })
 end, { desc = "Show the file tree of the working directory in a floating window, or close it" })
 
+vim.api.nvim_create_user_command("FutaePanes", function(command)
+  local left, right = unpack(command.fargs)
+  if left then
+    require("futae").open_panes({ left = left, right = right })
+  else
+    require("futae").toggle_panes()
+  end
+end, { nargs = "*", complete = "dir", desc = "Show two file trees side by side, or close them" })
+
 vim.api.nvim_create_user_command("FutaeResume", function()
   require("futae").resume()
-end, { desc = "Show the file tree as it was left, or close it" })
+end, { desc = "Show the file tree or the panes as they were left, or close them" })
 
 local function highlights()
   for name, link in pairs({
