@@ -155,6 +155,9 @@ end
 -- the paths in hand were taken, as by a question asked then.
 function Tree:is_current(since)
   local shared = self.shared
+  if shared.discarded then
+    return false
+  end
   if is_editing(shared) then
     self:notify("nothing done, as the names are edited", vim.log.levels.WARN)
     return false
@@ -400,6 +403,7 @@ function Tree.discard_all(shared)
       return false
     end
   end
+  shared.discarded = true
   for _, tree in ipairs(shared.trees) do
     if tree.buf and vim.api.nvim_buf_is_valid(tree.buf) then
       for _, win in ipairs(vim.fn.win_findbuf(tree.buf)) do

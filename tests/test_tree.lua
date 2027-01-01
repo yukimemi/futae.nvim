@@ -226,6 +226,45 @@ T["asks about names taken in the other pane"] = function()
   eq(vim.api.nvim_get_current_line(), "  b (1).txt")
 end
 
+for _, keys in ipairs({ "gc", "gm" }) do
+  T[keys .. " ignores a conflict answer after setup"] = function()
+    vim.fn.writefile({ "other" }, root .. "/dir/b.txt")
+    futae.open_panes({ left = root, right = root .. "/dir" })
+    pane_lines({ CLOSED, { "▸ 資料", "  b.txt", "  c.txt" } })
+
+    local original, reply = vim.ui.select, nil
+    vim.ui.select = function(_, _, callback)
+      reply = callback
+    end
+    press("G" .. keys)
+    local prompted = vim.wait(5000, function()
+      return reply ~= nil
+    end, 10)
+    vim.ui.select = original
+    assert(prompted, "expected a transfer conflict")
+
+    futae.setup({ bin = bin, icons = false, width = 20 })
+    futae.open({ dir = root })
+    wait_for(CLOSED)
+
+    local client = require("futae.client")
+    local start, restarted = client.start, nil
+    client.start = function(...)
+      local instance, err = start(...)
+      restarted = instance
+      return instance, err
+    end
+    local answered, err = pcall(reply, { "keep_both" })
+    client.start = start
+    if restarted then
+      restarted:stop()
+    end
+    assert(answered, err)
+    assert(not restarted, "the discarded tree started another futae process")
+    eq(messages, {})
+  end
+end
+
 T["what is cut in one pane is pasted in the other"] = function()
   futae.open_panes({ left = root, right = root .. "/dir" })
   pane_lines({ CLOSED, DIR })
