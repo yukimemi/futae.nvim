@@ -97,6 +97,50 @@ T["opens, closes and shows where the current file is"] = function()
   eq(messages, {})
 end
 
+T["copies paths and names to the clipboard"] = function()
+  -- Not the real one.
+  local clipboard
+  local function copy(text)
+    clipboard = table.concat(text, "\n")
+  end
+  local function paste()
+    return { vim.split(clipboard or "", "\n"), "v" }
+  end
+  vim.g.clipboard = { name = "test", copy = { ["+"] = copy, ["*"] = copy }, paste = { ["+"] = paste, ["*"] = paste } }
+  vim.g.loaded_clipboard_provider = nil
+  vim.cmd.runtime("autoload/provider/clipboard.vim")
+  local function path(name)
+    local full = name == "" and root or root .. "/" .. name
+    return vim.fn.has("win32") == 1 and (full:gsub("/", "\\")) or full
+  end
+  local function copied(keys)
+    clipboard = nil
+    press(keys)
+    return clipboard
+  end
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  press("gg")
+  press("l")
+  wait_for({ "▾ dir", "  ▸ 資料", "    c.txt", "  a.txt", "  b.txt" })
+  eq(copied("ggjyp"), path("dir/資料"))
+  eq(vim.fn.getreg('"'), path("dir/資料"))
+  eq(copied("yn"), "資料")
+  eq(copied("yd"), path("dir"))
+  -- A directory and what is in it, by a range and by marks.
+  eq(copied("ggVjjyp"), table.concat({ path("dir"), path("dir/資料"), path("dir/c.txt") }, "\n"))
+  eq(copied("ggVjjyn"), "dir\n資料\nc.txt")
+  eq(copied("gg<Space><Space><Space>yd"), path("") .. "\n" .. path("dir"))
+  eq(copied("Gyn"), "b.txt")
+  -- Nothing to name in an empty directory, but it has a path.
+  vim.fn.mkdir(root .. "/empty")
+  futae.open({ dir = root .. "/empty" })
+  wait_for({ "" })
+  eq(copied("yd"), path("empty"))
+  eq(copied("yp"), nil)
+  vim.g.clipboard = nil
+end
+
 T["shows icons"] = function()
   futae.setup({ bin = bin, icons = true })
   futae.open({ dir = root })

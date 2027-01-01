@@ -23,6 +23,9 @@ local HELP = {
   trash = "Move to the trash",
   copy = "Copy, to be pasted with p",
   cut = "Cut, to be pasted with p",
+  copy_path = "Copy the full path to the clipboard",
+  copy_name = "Copy the name to the clipboard",
+  copy_directory = "Copy the path of the directory it is in to the clipboard",
   paste = "Paste next to the cursor, or into an open directory",
   mark = "Mark",
   clear = "Clear the marks",
@@ -346,7 +349,16 @@ function Tree:keys()
   return keys
 end
 
-local VISUAL = { trash = true, copy = true, cut = true, copy_to_other = true, move_to_other = true }
+local VISUAL = {
+  trash = true,
+  copy = true,
+  cut = true,
+  copy_path = true,
+  copy_name = true,
+  copy_directory = true,
+  copy_to_other = true,
+  move_to_other = true,
+}
 
 function Tree:_create_buffer()
   local buf = vim.api.nvim_create_buf(false, true)
@@ -673,8 +685,8 @@ function Tree:clear_marks()
   self.marks = {}
 end
 
--- What an operation acts on: the visual range, the marked files, or the one under the cursor.
-function Tree:targets()
+-- The paths in the visual range, the marked ones, or the one under the cursor.
+function Tree:selected()
   local paths = {}
   if vim.fn.mode():find("^[vV\22]") then
     local from, to = vim.fn.line("v"), vim.fn.line(".")
@@ -693,7 +705,12 @@ function Tree:targets()
       paths[1] = row and row.path
     end
   end
-  -- What is below another one goes with it.
+  return paths
+end
+
+-- What an operation acts on. What is below another one goes with it.
+function Tree:targets()
+  local paths = self:selected()
   return vim.tbl_filter(function(path)
     for _, other in ipairs(paths) do
       if other ~= path and vim.startswith(path, other .. path:sub(#other + 1, #other + 1)) then
