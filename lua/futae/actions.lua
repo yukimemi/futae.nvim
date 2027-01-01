@@ -120,6 +120,42 @@ end
 M.copy = pick_up("copy")
 M.cut = pick_up("move")
 
+-- Puts what fnamemodify() makes of each path on the clipboard, one per line.
+local function copy_text(modifier)
+  return function(tree)
+    local paths = tree:selected()
+    local path_modifier = modifier
+    if #paths == 0 and modifier == ":h" then
+      -- An empty directory has a path too.
+      paths, path_modifier = { tree.root }, ""
+    end
+    local lines, seen = {}, {}
+    for _, path in ipairs(paths) do
+      local line = vim.fn.fnamemodify(path, path_modifier)
+      if vim.fn.has("win32") == 1 then
+        line = line:gsub("/", "\\")
+      end
+      if modifier ~= ":h" or not seen[line] then
+        seen[line] = true
+        lines[#lines + 1] = line
+      end
+    end
+    if #lines == 0 then
+      return
+    end
+    local text = table.concat(lines, "\n")
+    vim.fn.setreg('"', text)
+    vim.fn.setreg("+", text)
+    tree:clear_marks()
+    tree:draw()
+    tree:notify("copied " .. (#lines == 1 and text or #lines .. " lines"), vim.log.levels.INFO)
+  end
+end
+
+M.copy_path = copy_text("")
+M.copy_name = copy_text(":t")
+M.copy_directory = copy_text(":h")
+
 function M.paste(tree)
   local register = tree.shared.register
   if not register then
@@ -230,6 +266,9 @@ for _, name in ipairs({
   "trash",
   "copy",
   "cut",
+  "copy_path",
+  "copy_name",
+  "copy_directory",
   "paste",
   "copy_to_other",
   "move_to_other",

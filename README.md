@@ -79,6 +79,7 @@ Or with [lazy.nvim](https://github.com/folke/lazy.nvim):
 | `R` | Edit all names in place |
 | `D` | Move to the trash |
 | `yy` `dd` `p` | Copy, cut, paste |
+| `yp` `yn` `yd` | Copy the full path, the name, or the path of the directory it is in to the clipboard |
 | `<Space>` `<Esc>` | Mark, clear the marks |
 | `u` `<C-c>` | Undo, cancel the running file operation |
 | `za` `<C-l>` | Show hidden files, read again |
@@ -95,7 +96,7 @@ With two panes, as in futae:
 
 `gc` and `gm` put files where `p` would in the other pane: next to its cursor, or into the directory it is on if that is open. What was picked up with `yy` or `dd` can be pasted in any of the trees, and `u` undoes the last operation of all of them.
 
-`yy`, `dd`, `gc`, `gm` and `D` act on the marked files, on a visual range, or on the file under the cursor. New and pasted files go next to the cursor, or into the directory it is on if that is open.
+`yy`, `dd`, `yp`, `yn`, `yd`, `gc`, `gm` and `D` act on the marked files, on a visual range, or on the file under the cursor. `yp` and `yn` copy a line for each, `yd` one for each different directory. New and pasted files go next to the cursor, or into the directory it is on if that is open.
 
 `R` turns the tree into a buffer with only the names to edit, with all of Neovim's own keys. `:w` renames, and shows the tree again; `<Esc>` goes back if nothing was changed, and `:e!` takes changes back. Keep one line per file. Names can be swapped, and a directory renamed together with what is in it. One `u` in the tree brings all of them back.
 
