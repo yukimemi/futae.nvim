@@ -309,6 +309,66 @@ T["nothing happens in the other trees while names are edited in one"] = function
   eq(#messages, 4)
 end
 
+T["the other pane can be used at once after names were written"] = function()
+  vim.fn.mkdir(root .. "/other")
+  for _, write in ipairs({ "write", "wq" }) do
+    futae.open_panes({ left = root .. "/dir", right = root .. "/other" })
+    pane_lines({ DIR, { "" } })
+    press("R")
+    vim.api.nvim_buf_set_lines(0, 1, 2, false, { "x.txt" })
+    vim.cmd(write)
+    vim.wait(300)
+    if write == "write" then
+      press("<Tab>")
+    end
+    answer("input", "new.txt")
+    press("a")
+    vim.wait(5000, function()
+      return vim.uv.fs_stat(root .. "/other/new.txt") ~= nil and not futae.busy()
+    end, 10)
+    eq({ messages, vim.fn.readdir(root .. "/other") }, { {}, { "new.txt" } })
+    vim.fn.delete(root .. "/other/new.txt")
+    vim.fn.rename(root .. "/dir/x.txt", root .. "/dir/c.txt")
+    futae.close()
+  end
+end
+
+T["what was shown last comes back, also beside the tree"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  futae.open_panes({ left = root, right = root })
+  pane_lines({ CLOSED, CLOSED })
+  -- Closed before it shows the directory it was told to.
+  press("gg.")
+  vim.cmd.FutaeResume()
+  eq(#vim.api.nvim_tabpage_list_wins(0), 2)
+  vim.cmd.FutaeResume()
+  pane_lines({ DIR, CLOSED })
+  futae.open({ dir = root })
+  eq(#vim.api.nvim_tabpage_list_wins(0), 2)
+  vim.cmd.FutaeResume()
+  eq({ #vim.api.nvim_tabpage_list_wins(0), vim.bo.filetype }, { 1, "" })
+end
+
+T["setup closes what was shown with the options from before"] = function()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  vim.cmd("only!")
+  futae.open_panes({ left = root, right = root .. "/dir" })
+  pane_lines({ CLOSED, DIR })
+  press("R")
+  vim.api.nvim_buf_set_lines(0, 1, 2, false, { "x.txt" })
+  futae.setup({ bin = bin, icons = false, width = 20 })
+  eq({ #messages, lines()[2], #vim.api.nvim_tabpage_list_wins(0) }, { 1, "x.txt", 3 })
+  vim.cmd("edit!")
+  futae.setup({ bin = bin, icons = false, width = 20 })
+  eq({ #vim.api.nvim_tabpage_list_wins(0), vim.bo.filetype, vim.wo.winfixbuf }, { 1, "", false })
+  vim.cmd.vsplit()
+  futae.open({ dir = root })
+  wait_for(CLOSED)
+  eq(vim.api.nvim_win_get_width(0), 20)
+end
+
 T["a floating tree opens files where there is no window for them"] = function()
   for keys, layout in pairs({ ["<CR>"] = "row", ["<C-x>"] = "col" }) do
     vim.bo.buftype = "nofile"

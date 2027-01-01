@@ -47,7 +47,8 @@ local function leave(tree, reveal)
     tree:put(win, tree.buf)
   end
   tree:draw_title()
-  tree:refresh(reveal)
+  -- None was read meanwhile.
+  tree.refresh_all(tree.shared, tree, reveal)
 end
 
 -- After `lines` were written: the names that were renamed count as written. Those that could not
@@ -251,6 +252,10 @@ function M.start(tree)
   on("BufWipeout", function()
     if tree.names == names then
       tree.names = nil
+      -- Not when Neovim exits.
+      vim.schedule(function()
+        tree.refresh_all(tree.shared)
+      end)
     end
   end)
   vim.keymap.set("n", "<Esc>", function()

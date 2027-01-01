@@ -389,7 +389,27 @@ function Tree:show(root, reveal, float)
     vim.api.nvim_set_current_win(win)
   end
   self:draw_title()
-  self:refresh(reveal, root or self.root or vim.fn.getcwd())
+  self:refresh(reveal, root or self.wanted_root or self.root or vim.fn.getcwd())
+  return true
+end
+
+-- Closes all trees for good. False if that would lose names that are not written.
+function Tree.discard_all(shared)
+  for _, tree in ipairs(shared.trees) do
+    if not names.stop(tree) then
+      return false
+    end
+  end
+  for _, tree in ipairs(shared.trees) do
+    if tree.buf and vim.api.nvim_buf_is_valid(tree.buf) then
+      for _, win in ipairs(vim.fn.win_findbuf(tree.buf)) do
+        -- The last window stays, with something else in it.
+        vim.wo[win][0].winfixbuf = false
+        vim.wo[win][0].winfixwidth = false
+      end
+      vim.api.nvim_buf_delete(tree.buf, { force = true })
+    end
+  end
   return true
 end
 
@@ -472,7 +492,10 @@ end
 -- nothing acts on rows of one directory as if they were in another.
 function Tree:read(reveal, root)
   -- The names being edited belong to the rows as they are. The trees are read again afterwards.
-  if is_editing(self.shared) or not (root or self.wanted_root or self.root) or not self.buf then
+  if is_editing(self.shared) or not (root or self.wanted_root or self.root) then
+    return
+  end
+  if not self.buf or not vim.api.nvim_buf_is_valid(self.buf) then
     return
   end
   self.asked = self.asked + 1

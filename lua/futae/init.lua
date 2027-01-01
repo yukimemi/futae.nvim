@@ -91,7 +91,11 @@ local function start_at(dir)
   return dir, file and is_below(file, dir) and file or nil
 end
 
+-- Closes trees that are shown, as they go by the options from before.
 function M.setup(opts)
+  if shared and not require("futae.tree").discard_all(shared) then
+    return
+  end
   options = vim.tbl_deep_extend("force", defaults, opts or {})
   M.stop()
   tree, pair, shared = nil, nil, nil
@@ -155,12 +159,14 @@ function M.toggle(opts)
   end
 end
 
--- Shows the tree or the panes as they were left, or closes them.
+-- Shows what was shown last, the tree or the panes, as it was left, or closes it.
 function M.resume()
-  if has_panes() or get():window() then
+  if has_panes() then
     M.close()
   elseif resume_panes then
     require("futae.panes").show(get_pair())
+  elseif get():window() then
+    M.close()
   else
     get():show()
   end
